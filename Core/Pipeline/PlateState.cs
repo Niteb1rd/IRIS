@@ -61,6 +61,8 @@ public sealed class PlateState
 
     public bool EverNamed { get; set; }
 
+    public bool NameRead { get; set; }
+
     public int ReadsTotal { get; set; }
 
     public int IgnoredReads { get; set; }
@@ -69,27 +71,19 @@ public sealed class PlateState
 
     public O0EvidenceTable Evidence { get; } = new();
 
-    public int RemeasureLeft { get; set; }
+    public List<(PixelRect NameRel, PixelRect PlateRel)> Offsets { get; } = new();
 
-    public PixelRect? MeasuredNameRel { get; set; }
+    public int NameRows { get; set; }
 
-    public int MeasuredAgreeing { get; set; }
+    public int DisagreeRun { get; set; }
 
     public bool Disputed { get; set; }
 
     public double LastVoteMs { get; set; } = double.NegativeInfinity;
 
-    public string? RunName { get; set; }
-
-    public bool RunExcluded { get; set; }
-
-    public int RunVotes { get; set; }
-
-    public int Reserve { get; set; }
-
-    public bool InContact { get; set; }
-
     public IReadOnlyList<ReadRecord> Recent => _recent;
+
+    public ReadProgress? SentProgress { get; set; }
 
     public void Record(ReadRecord record, int keep)
     {

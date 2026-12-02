@@ -34,7 +34,7 @@ public static class AppSettingsToml
         "hosted_config_auto_check", "hosted_config_last_check",
         "panel_width_percent", "panel_text_size", "panel_right_gap_percent", "panel_vertical_gap_percent",
         "boundary_top", "boundary_bottom", "boundary_left", "boundary_right",
-        "cpu_usage", "tracking_loss_display_seconds", "capture_method", "overlay_visible_in_capture", "hide_capture_border", "capture_copy_queue", "check_for_updates",
+        "cpu_usage", "developer_trace", "diagnostic_view", "tracking_loss_display_seconds", "capture_method", "overlay_visible_in_capture", "hide_capture_border", "capture_copy_queue", "check_for_updates",
         "settings_window_scale", "settings_dark_mode", "overlay_disabled", "hotkey_toggle_overlay",
         "hotkey_timed_overlay", "timed_overlay_seconds", "mining_disabled", "mining_label_zoom_percent", "panel_org_display", "panel_main_org_only", "import_mode",
         "hotkey_interactive_overlay", "dossier_width_percent", "date_format", "ui_accent_color", "sound_volume_percent", "ui_curve_percent",
@@ -75,6 +75,8 @@ public static class AppSettingsToml
         sb.AppendLine($"sound_volume_percent = {SnapVolume(settings.SoundVolumePercent)}");
         sb.AppendLine($"ui_curve_percent = {SnapCurve(settings.UiCurvePercent)}");
         sb.AppendLine($"cpu_usage = {SocialConfigToml.Quote(CpuUsageText(settings.CpuUsage))}");
+        sb.AppendLine($"developer_trace = {SocialConfigToml.Quote(TraceModeText(settings.DeveloperTrace))}");
+        sb.AppendLine($"diagnostic_view = {Bool(settings.DiagnosticView)}");
         sb.AppendLine($"boundary_top = {ClampBoundary(settings.BoundaryTop)}");
         sb.AppendLine($"boundary_bottom = {ClampBoundary(settings.BoundaryBottom)}");
         sb.AppendLine($"boundary_left = {ClampBoundary(settings.BoundaryLeft)}");
@@ -115,6 +117,13 @@ public static class AppSettingsToml
         CpuUsage.High => "high",
         CpuUsage.Ultra => "ultra",
         _ => "normal",
+    };
+
+    public static string TraceModeText(TraceMode mode) => mode switch
+    {
+        TraceMode.Reading => "reading",
+        TraceMode.Off => "off",
+        _ => "all",
     };
 
     public static string DateFormatText(DateFormat format) => format == DateFormat.RealLife ? "real_life" : "star_citizen";
@@ -302,6 +311,8 @@ public static class AppSettingsToml
         var boundaryRight = ReadInt(root, "boundary_right", defaults.BoundaryRight, AppSettings.BoundaryPercentMin, AppSettings.BoundaryPercentMax, warnings);
 
         var cpuUsage = ReadCpuUsage(root, defaults.CpuUsage, warnings);
+        var developerTrace = ReadTraceMode(root, defaults.DeveloperTrace, warnings);
+        var diagnosticView = ReadBool(root, "diagnostic_view", defaults.DiagnosticView, warnings);
         var lossSeconds = SnapLossSeconds(ReadInt(root, "tracking_loss_display_seconds", defaults.TrackingLossDisplaySeconds,
             AppSettings.TrackingLossSecondsMin, AppSettings.TrackingLossSecondsMax, warnings));
 
@@ -356,6 +367,8 @@ public static class AppSettingsToml
             BoundaryLeft = boundaryLeft,
             BoundaryRight = boundaryRight,
             CpuUsage = cpuUsage,
+            DeveloperTrace = developerTrace,
+            DiagnosticView = diagnosticView,
             TrackingLossDisplaySeconds = lossSeconds,
             CaptureMethod = captureMethod,
             OverlayVisibleInCapture = visibleInCapture,
@@ -492,6 +505,24 @@ public static class AppSettingsToml
         }
 
         warnings.Add($"{Key}: must be \"normal\", \"high\" or \"ultra\"; using \"{CpuUsageText(fallback)}\".");
+        return fallback;
+    }
+
+    private static TraceMode ReadTraceMode(TomlTable root, TraceMode fallback, List<string> warnings)
+    {
+        const string Key = "developer_trace";
+        if (!root.TryGetValue(Key, out var raw))
+            return fallback;
+        if (raw is string text)
+        {
+            foreach (var mode in new[] { TraceMode.All, TraceMode.Reading, TraceMode.Off })
+            {
+                if (text.Trim().Equals(TraceModeText(mode), StringComparison.OrdinalIgnoreCase))
+                    return mode;
+            }
+        }
+
+        warnings.Add($"{Key}: must be \"all\", \"reading\" or \"off\"; using \"{TraceModeText(fallback)}\".");
         return fallback;
     }
 

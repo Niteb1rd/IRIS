@@ -63,7 +63,7 @@ public sealed class ReadPolicy
 
         plate.ReadsTotal++;
         plate.LastReadMs = observation.Ms;
-        var firstName = !plate.EverNamed;
+        var firstName = !plate.NameRead;
         var kind = ReadKind.Unclear;
         string? name = null;
         string? restored = null;
@@ -91,6 +91,7 @@ public sealed class ReadPolicy
                 }
 
                 plate.EverNamed = true;
+                plate.NameRead = true;
                 if (_names.IsNotFound(name))
                     return IgnoreNotFound(plate);
                 kind = _judge.Classify(name) switch
@@ -101,7 +102,7 @@ public sealed class ReadPolicy
                 };
                 if (kind == ReadKind.Name && observation.NameBox is { } box && !_judge.IsListed(name))
                 {
-                    duplicateOf = _duplicates.Note(plate.Id, name, tick, observation.Color == PlateColor.White, box);
+                    duplicateOf = _duplicates.Note(plate.Id, name, tick, observation.Ms, observation.Color == PlateColor.White, box);
                     if (duplicateOf is not null)
                         kind = ReadKind.Excluded;
                 }

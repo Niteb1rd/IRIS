@@ -25,6 +25,4 @@ public sealed class CropImage : IDisposable
     }
 }
 
-public sealed record CheckItem(int Id, CropImage Crop, PixelRect Expected, double PredictedX, double PredictedY, double Margin, double LineHeight);
-
 public sealed record ReadItem(int Id, CropImage Crop, PixelRect Expected, double LineHeight);

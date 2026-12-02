@@ -156,6 +156,8 @@ public sealed partial class AppServices : IDisposable
 
     public bool IsOverlayDisabled => Settings.OverlayDisabled && !_timedOverlayOn;
 
+    public bool IsDiagnosticViewOn => AppVersion.Diagnostics && Settings.DiagnosticView;
+
     public bool IsTimedOverlayOn => _timedOverlayOn;
 
     private volatile bool _timedOverlayOn;

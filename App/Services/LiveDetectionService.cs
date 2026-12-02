@@ -22,10 +22,11 @@ public sealed partial class LiveDetectionService : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly IMonotonicClock _clock = StopwatchClock.Shared;
     private readonly LiveSettings _live = LiveSettings.Default;
+    private readonly MemoryReport _memory = new();
 
     private readonly SessionExclusions _sessionExclusions = new();
     private readonly SessionNames _sessionNames = new();
-    private readonly PipelineSettings _pipe = PipelineSettings.Default;
+    private readonly PipelineSettings _pipe;
     private readonly IReadOnlyDictionary<CpuUsage, PipelineSettings> _rated;
     private readonly MiningSettings _mining = MiningSettings.Default;
     private readonly MiningTableSource _miningTables;
@@ -47,7 +48,6 @@ public sealed partial class LiveDetectionService : IDisposable
     private readonly Thread _scanThread;
     private readonly Thread _cacheThread;
     private readonly Thread _miningThread;
-    private volatile NameplateReader? _reader;
     private volatile PipelineEnvironment? _environment;
     private volatile bool _running;
 
@@ -72,18 +72,15 @@ public sealed partial class LiveDetectionService : IDisposable
     private double _runStartMs;
     private bool _anyFrameThisRun;
     private CpuUsage _notedCpuUsage;
-    private int _readerFailures;
-    private double _readerRetryAtMs;
-    private string? _lastReaderProblem;
 
     private OverlayModel _lastShown = OverlayModel.Empty;
     private double _lastIndexPublishMs;
 
     private int _miningCropsKept;
     private int _tableCropsKept;
-    private int _trackingCropsKept;
     private int _readCropsKept;
-    private readonly int[] _lossGroupsKept = new int[4];
+    private int _verifiedCropsKept;
+    private readonly int[] _lossGroupsKept = new int[2];
 
     public LiveDetectionService(AppServices services, OverlayController overlay)
     {
@@ -92,6 +89,19 @@ public sealed partial class LiveDetectionService : IDisposable
         _dispatcher = Dispatcher.CurrentDispatcher;
         _gate = overlay.Gate;
         _trace = AppVersion.Diagnostics ? new TraceFile(services.Paths.LogsFolder, Log) : null;
+        _liveFinder = LoadLiveFinder();
+        var pixelPath = PixelPathLoads();
+        if (!pixelPath)
+        {
+            _liveFinder = null;
+            Log("Live detection: off, the shipped finder or reader could not be loaded (a broken build: no plate is found, read or tracked)");
+        }
+        else
+        {
+            Log("Pixel path: every plate born, read, checked and tracked by the shipped finder and reader, with the template follow between finder steps");
+        }
+
+        _pipe = PipelineSettings.Default.WithPixelPath();
         _rated = Enum.GetValues<CpuUsage>().ToDictionary(usage => usage, usage => PipelineRates.For(usage).Apply(_pipe));
         _index = new MarkerIndex(_pipe, _counters) { Trace = _trace };
         _queue = new IndexUpdateQueue(_index, _clock);
@@ -142,6 +152,8 @@ public sealed partial class LiveDetectionService : IDisposable
         var miningEnded = JoinThread(_miningThread, "mining", 3);
         var cacheEnded = JoinThread(_cacheThread, "cache", 5);
         var indexEnded = JoinThread(_indexThread, "index", 3);
+        if (readsEnded && scanEnded)
+            _birthCrops.Dispose();
         _trace?.Dispose();
 
         AllThreadsEnded = captureEnded && trackingEnded && stoppedEnded && readsEnded && scanEnded && miningEnded && cacheEnded && indexEnded;
@@ -193,12 +205,6 @@ public sealed partial class LiveDetectionService : IDisposable
         _stats.AddBusy(PipelineGroup.Render, _overlay.TakeRenderCpuMs());
     }
 
-    private void LogLostRefusals()
-    {
-        if (_stats?.TakeLostRefusalText() is { } text)
-            Log(text);
-    }
-
     private string TakeSummary(PipelineStats stats, double now)
     {
         CollectCpu();
@@ -218,6 +224,12 @@ public sealed partial class LiveDetectionService : IDisposable
                 _overlay.LogRenderSummary();
         }));
     }
+
+    private void LogMemory() => ThreadPool.QueueUserWorkItem(_ =>
+    {
+        if (!_disposed)
+            Log(_memory.Take());
+    });
 
     private void Log(string text) => _services.Log.Write(_services.Clock.UtcNow, text);
 

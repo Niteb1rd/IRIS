@@ -1,6 +1,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using Iris.Core.Detection;
 using Iris.Core.Overlay;
 using OpenCvSharp;
 
@@ -8,18 +9,24 @@ namespace Iris.Core.Pipeline;
 
 public sealed partial class ScanWorker
 {
+    private PixelCheck _pixelCheck;
+    private PlateCheck _plateCheck;
+    private bool _checkSkipped;
+    private bool _pixelPass;
+    private bool _checkPathFailed;
+
+    public PixelReadPath? CheckPath { get; set; }
+
     private void RunCheck(MarkerRecord marker, FrameRegion region, double frameMs, int epoch, IndexSnapshot snapshot, List<PixelRect> claimed, List<IndexUpdate> updates)
     {
-        _greyOf = null;
-        _templateScore = double.NaN;
-        _templateWhy = null;
-        _templateDistLh = _templateReachLh = double.NaN;
-        _templateMoved = false;
-        _templateClipped = false;
         _checkBackground = _stats is not null || Trace is { Enabled: true }
             ? PlateBackground.Measure(region.Image, marker.Line.X - region.Region.X, marker.Line.Y - region.Region.Y, marker.Line.Width, marker.Line.Height)
             : null;
-        _checkTries = _failOwnName = _failOtherPlate = _failOther = 0;
+        _pixelCheck = default;
+        _plateCheck = default;
+        _checkSkipped = false;
+        _pixelPass = false;
+        _pixelCheckTicks = 0;
         var fresh = marker.LineMs >= frameMs;
         var (ppx, ppy, predictedMargin, _) = marker.Predict(frameMs, _predict);
         var px = fresh ? marker.X : ppx;
@@ -30,44 +37,30 @@ public sealed partial class ScanWorker
         var crop = new CropImage(region.Image, region.Region, false);
         if (marker.Status == PlateStatus.Confirmed)
         {
-            if (_keep.TryGetValue(marker.Id, out var keep) && keep.Following)
-            {
-                px = keep.CentreX - marker.Width / 2.0;
-                py = keep.Top;
-                margin = Math.Max(_settings.SearchBaseLines, _settings.CheckMarginLines) * marker.Height;
-            }
-
-
+            if (SkipsCheck(marker, px, py, frameMs, snapshot))
+                return;
             CheckConfirmed(marker, crop, px, py, margin, frameMs, epoch, snapshot, updates);
             return;
         }
 
-        var readStarted = Stopwatch.GetTimestamp();
-        var found = Ops.Check(new CheckItem(marker.Id, crop, marker.Line, px, py, margin, marker.Height));
-        _checkReadTicks += Stopwatch.GetTimestamp() - readStarted;
-        _checkMaskMs += Ops.LastCheckMaskMs;
-        CountTries(marker, null, found is not null, frameMs, snapshot);
-        if (found is { } line && claimed.Any(c => BoxMath.Overlap(line, c) > _settings.ClaimedOverlapTemplate))
-            found = null;
-        if (found is { } kept)
-            claimed.Add(kept);
-
-        if (found is { } line2)
+        if (PlateCheckOf(marker, crop, new PixelRect(px, py, marker.Width, marker.Height), snapshot) is { } plate)
         {
-            _fails[marker.Id] = 0;
-            var moves = frameMs - marker.LastFoundMs > IndexModel.FreshnessLimitMs(snapshot, _settings);
-            if (moves)
-                updates.Add(new PositionUpdate(PipelineGroup.Scan, frameMs, epoch, marker.Id, line2));
-            TraceCheck(marker, frameMs, px, py, margin, found, moves ? line2 : null, false, false, true, 0, 0);
-            return;
+            var at = plate.Box ?? new PixelRect(px, py, marker.Width, marker.Height);
+            if (plate.Pass && !claimed.Any(c => BoxMath.Overlap(at, c) > _settings.ClaimedOverlapCheck))
+            {
+                claimed.Add(at);
+                _fails[marker.Id] = 0;
+                TraceCheck(marker, frameMs, px, py, margin, at, null, false, true, 0, 0);
+                return;
+            }
         }
 
         var fails = _fails.GetValueOrDefault(marker.Id) + 1;
         _fails[marker.Id] = fails;
-        TraceCheck(marker, frameMs, px, py, margin, null, null, false, false, true, fails, 0);
+        TraceCheck(marker, frameMs, px, py, margin, null, null, false, true, fails, 0);
         if (fails >= _settings.UnconfirmedCheckFails)
         {
-            End(marker.Id, frameMs, epoch, updates);
+            End(marker.Id, frameMs, epoch, updates, unconfirmedOnly: true);
             _stats?.AddEndUnconfirmed();
         }
     }
@@ -76,80 +69,34 @@ public sealed partial class ScanWorker
         MarkerRecord marker, CropImage crop, double px, double py, double margin, double frameMs, int epoch, IndexSnapshot snapshot, List<IndexUpdate> updates)
     {
         var expected = new PixelRect(px, py, marker.Width, marker.Height);
-        var readStarted = Stopwatch.GetTimestamp();
-        var near = Ops.ReadNear(crop, expected, margin);
-        _checkReadTicks += Stopwatch.GetTimestamp() - readStarted;
-        _checkMaskMs += Ops.LastCheckMaskMs;
-        CountTries(marker, marker.NameRel is { } ownRel ? NameBoxAt(ownRel, px + marker.Width / 2.0, py) : null, near.Ok, frameMs, snapshot);
-        var distanceRead = near.Ok;
+        var pixelPass = PixelCheckOf(marker, crop, expected, snapshot);
+        var distanceRead = false;
+        PixelRect? read = null;
+        if (_pixelCheck.Ran)
+        {
+            var otherName = _pixelCheck.Text is not null && !_pixelCheck.OwnName && _pixelCheck.Margin >= _settings.PixelNameMinMarginNats;
+            distanceRead = _pixelCheck.Found && _pixelCheck.Distance.Pass && _pixelCheck.Box is not null && !otherName;
+            read = distanceRead ? _pixelCheck.Box : null;
+            _stats?.AddPixelCheck(_pixelCheck.Found, pixelPass, distanceRead, _pixelCheck.FinderMs + _pixelCheck.ReaderMs + _pixelCheck.Distance.Ms);
+        }
+
         var tracked = frameMs - marker.LastFoundMs <= IndexModel.FreshnessLimitMs(snapshot, _settings);
-        PixelRect? read = distanceRead ? near.Line : null;
-        var reanchor = !tracked && read is not null;
-        var verified = true;
         PixelRect? anchor = null;
-        if (reanchor && read is { } found)
+        if (!tracked && pixelPass && read is { } found)
         {
-            var byTemplate = Matcher is not null && marker.NameRel is not null && HasTemplate(marker.Id);
             var line = new PixelRect(found.X, found.Y, marker.Width, marker.Height);
-            if (!ReanchorTakesAnotherPlate(marker, line, byTemplate, frameMs, snapshot))
+            if (!ReanchorTakesAnotherPlate(marker, line, frameMs, snapshot))
+            {
                 anchor = line;
-        }
-
-        var kept = false;
-        var templateStarted = Stopwatch.GetTimestamp();
-        if (Matcher is not null && marker.NameRel is { } rel)
-        {
-            if (tracked)
-            {
-                if (_keep.TryGetValue(marker.Id, out var following))
-                    following.Following = false;
-            }
-
-            var followed = !tracked && _keep.TryGetValue(marker.Id, out var follow) && follow.Following;
-            if (distanceRead && followed)
-            {
-                kept = TryKeepAlive(marker, rel, crop, px, py, frameMs, tracked, snapshot);
-                verified = kept && (anchor is not { } readLine || NameMatchesAt(marker, rel, crop, readLine.X + marker.Width / 2.0, readLine.Y, frameMs, snapshot));
-                if (kept && _keep.TryGetValue(marker.Id, out var moved))
-                    RefreshTemplate(marker, rel, crop, moved.CentreX - marker.Width / 2.0, moved.Top);
-            }
-            else if (distanceRead)
-            {
-                if (reanchor)
-                {
-                    if (anchor is { } at && NameMatchesAt(marker, rel, crop, at.X + marker.Width / 2.0, at.Y, frameMs, snapshot))
-                        RefreshTemplate(marker, rel, crop, at.X, at.Y);
-                    else
-                        verified = false;
-                }
-                else
-                {
-                    RefreshTemplate(marker, rel, crop, px, py);
-                }
-            }
-            else
-            {
-                kept = TryKeepAlive(marker, rel, crop, px, py, frameMs, tracked, snapshot);
+                updates.Add(new PositionUpdate(PipelineGroup.Scan, frameMs, epoch, marker.Id, line, PartialLine.StoredWidth(marker)));
             }
         }
 
-        _checkTemplateTicks += Stopwatch.GetTimestamp() - templateStarted;
-        if (verified && anchor is { } target)
-        {
-            updates.Add(new PositionUpdate(PipelineGroup.Scan, frameMs, epoch, marker.Id, target, PartialLine.StoredWidth(marker)));
-        }
-        else if (kept && !tracked && _keep.TryGetValue(marker.Id, out var place) && place.Following)
-        {
-            updates.Add(new TemplateHitUpdate(PipelineGroup.Scan, frameMs, epoch, marker.Id, place.CentreX, place.Top));
-            _stats?.AddTemplateMove();
-            _templateMoved = true;
-        }
-
-        var fails = distanceRead || kept ? 0 : _fails.GetValueOrDefault(marker.Id) + 1;
-        var lost = tracked || kept ? 0 : _lost.GetValueOrDefault(marker.Id) + 1;
+        var fails = distanceRead || pixelPass ? 0 : _fails.GetValueOrDefault(marker.Id) + 1;
+        var lost = tracked ? 0 : _lost.GetValueOrDefault(marker.Id) + 1;
         _fails[marker.Id] = fails;
         _lost[marker.Id] = lost;
-        TraceCheck(marker, frameMs, px, py, margin, read, verified ? anchor : null, tracked, kept, verified, fails, lost);
+        TraceCheck(marker, frameMs, px, py, margin, read, anchor, tracked, true, fails, lost);
         if (fails >= _settings.ConfirmedCheckFails || lost >= _settings.ConfirmedNoTrackChecks)
         {
             End(marker.Id, frameMs, epoch, updates);
@@ -160,38 +107,146 @@ public sealed partial class ScanWorker
         }
     }
 
-    private void CountTries(MarkerRecord marker, PixelRect? ownName, bool found, double frameMs, IndexSnapshot snapshot)
+    private (double X, double Y) PlaceOf(MarkerRecord other, double frameMs)
     {
-        var tried = Ops.LastCheckTried;
-        _checkTries = tried.Count;
-        var failed = found ? tried.Count - 1 : tried.Count;
-        for (var i = 0; i < failed; i++)
+        if (other.LineMs < frameMs)
         {
-            var box = tried[i];
-            if (ownName is { } name && BoxMath.Overlap(box, name) > 0.0)
-                _failOwnName++;
-            else if (OverlapsOtherPlate(marker.Id, box, frameMs, snapshot))
-                _failOtherPlate++;
-            else
-                _failOther++;
+            var (ppx, ppy, _, _) = other.Predict(frameMs, _predict);
+            return (ppx, ppy);
         }
 
-        _stats?.AddCheckTries(_checkTries, _failOwnName, _failOtherPlate, _failOther, found);
+        return (other.X, other.Y);
+    }
+
+    private bool ReanchorTakesAnotherPlate(MarkerRecord marker, PixelRect line, double frameMs, IndexSnapshot snapshot)
+    {
+        foreach (var other in snapshot.Markers)
+        {
+            if (other.Id == marker.Id)
+                continue;
+            var (x, y) = PlaceOf(other, frameMs);
+            if (BoxMath.Overlap(line, new PixelRect(x, y, other.Width, other.Height)) > _settings.ClaimedOverlap)
+                return true;
+        }
+
+        return marker.NameRel is { } rel && OverlapsOtherPlate(marker.Id, NameBoxAt(rel, line.X + marker.Width / 2.0, line.Y), frameMs, snapshot);
+    }
+
+    private bool OverlapsOtherPlate(int id, PixelRect matched, double frameMs, IndexSnapshot snapshot)
+    {
+        foreach (var other in snapshot.Markers)
+        {
+            if (other.Id == id)
+                continue;
+            var (x, y) = PlaceOf(other, frameMs);
+            var area = other.Status == PlateStatus.Confirmed && other.NameRel is { } otherRel
+                ? NameBoxAt(otherRel, x + other.Width / 2.0, y)
+                : new PixelRect(x, y, other.Width, other.Height);
+            if (BoxMath.Overlap(matched, area) > _settings.ClaimedOverlapCheck)
+                return true;
+        }
+
+        return false;
+    }
+
+    private bool SkipsCheck(MarkerRecord marker, double px, double py, double frameMs, IndexSnapshot snapshot)
+    {
+        if (!_settings.ReadBacked || frameMs - marker.AgreedMs > _settings.CheckSkipAgreedMs
+            || frameMs - marker.LastFoundMs > IndexModel.FreshnessLimitMs(snapshot, _settings))
+            return false;
+        _checkSkipped = true;
+        _fails[marker.Id] = 0;
+        _lost[marker.Id] = 0;
+        _stats?.AddCheckSkipped();
+        TraceCheck(marker, frameMs, px, py, 0, null, null, true, true, 0, 0);
+        return true;
+    }
+
+    private PlateCheck? PlateCheckOf(MarkerRecord marker, CropImage crop, PixelRect expected, IndexSnapshot snapshot)
+    {
+        if (CheckPath is not { } path || snapshot.WindowHeight <= 0)
+            return null;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            _plateCheck = path.CheckPlate(crop, expected, marker.Height, marker.Status == PlateStatus.Stopped, snapshot.WindowHeight, _settings);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _plateCheck = default;
+            if (!_checkPathFailed)
+            {
+                _checkPathFailed = true;
+                Faults.Write(_wall.UtcNow, "Pixel checks: a check failed (" + ex.GetType().Name + ": " + ex.Message + ")");
+            }
+        }
+        finally
+        {
+            _pixelCheckTicks = Stopwatch.GetTimestamp() - started;
+        }
+
+        if (!_plateCheck.Ran)
+            return null;
+        _stats?.AddPlateCheck(marker.Status, _plateCheck.Pass, _plateCheck.FinderMs + _plateCheck.Distance.Ms);
+        return _plateCheck;
+    }
+
+    private bool PixelCheckOf(MarkerRecord marker, CropImage crop, PixelRect expected, IndexSnapshot snapshot)
+    {
+        _pixelCheck = default;
+        if (CheckPath is not { } path || marker.Name is not { } name || snapshot.WindowHeight <= 0)
+            return false;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            _pixelCheck = path.Check(crop, expected, marker.Height, name, NameplateDetectorSettings.Default.MinNameLength, snapshot.WindowHeight, _settings);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _pixelCheck = default;
+            if (!_checkPathFailed)
+            {
+                _checkPathFailed = true;
+                Faults.Write(_wall.UtcNow, "Pixel checks: a check failed (" + ex.GetType().Name + ": " + ex.Message + ")");
+            }
+        }
+
+        _pixelCheckTicks = Stopwatch.GetTimestamp() - started;
+        _pixelPass = _pixelCheck.OwnName && _pixelCheck.Margin >= _settings.PixelNameMinMarginNats;
+        return _pixelPass;
     }
 
     private void TraceCheck(
-        MarkerRecord marker, double frameMs, double px, double py, double margin, PixelRect? read, PixelRect? moved, bool tracked, bool kept, bool verified, int fails, int lost)
+        MarkerRecord marker, double frameMs, double px, double py, double margin, PixelRect? read, PixelRect? moved, bool tracked, bool verified, int fails, int lost)
     {
         if (_checkBackground is { } bg)
             _stats?.AddBandCheck(PlateBackground.BandOf(bg), fails == 0);
         if (Trace.Line(_clock.NowMs, "scn", "check") is not { } t)
             return;
         t.Int("seq", _frameSeq).Num("fms", frameMs).Int("mid", marker.Id).Str("st", marker.Status.ToString()).Box("line", marker.Line).Num("lastFound", marker.LastFoundMs)
-            .Num("px", px).Num("py", py).Num("margin", margin).Bool("tracked", tracked).Bool("read", read is not null).Bool("kept", kept).Bool("verified", verified)
-            .Bool("following", _keep.TryGetValue(marker.Id, out var keep) && keep.Following).Num("tplScore", _templateScore, 3).Str("tplWhy", _templateWhy)
-            .Num("tplDistLh", _templateDistLh, 2).Num("tplReachLh", _templateReachLh, 2).Bool("tplMove", _templateMoved).Bool("tplClip", _templateClipped).Num("bg", _checkBackground ?? double.NaN, 0)
-            .Int("tries", _checkTries).Int("failOwnName", _failOwnName).Int("failOtherPlate", _failOtherPlate).Int("failOther", _failOther)
-            .Int("fails", fails).Int("noTrack", lost);
+            .Num("px", px).Num("py", py).Num("margin", margin).Bool("tracked", tracked).Bool("read", read is not null).Bool("verified", verified)
+            .Num("bg", _checkBackground ?? double.NaN, 0).Int("fails", fails).Int("noTrack", lost);
+        if (_checkSkipped)
+            t.Bool("skipped", true);
+        if (marker.Status != PlateStatus.Confirmed && _plateCheck.Ran)
+        {
+            t.Bool("pxFound", _plateCheck.Found).Num("pxScore", _plateCheck.Score, 3).Int("pxRows", _plateCheck.Rows).Bool("pxStopped", _plateCheck.Stopped)
+                .Str("pxDist", _plateCheck.Distance.Verdict).Str("pxDistText", _plateCheck.Distance.Text).Num("pxDistMargin", _plateCheck.Distance.Margin, 2)
+                .Bool("pxPass", _plateCheck.Pass).Num("pxMs", _plateCheck.FinderMs + _plateCheck.Distance.Ms, 2);
+            if (_plateCheck.Box is { } box)
+                t.Box("pxBox", box);
+        }
+
+        if (marker.Status == PlateStatus.Confirmed && _pixelCheck.Ran)
+        {
+            t.Str("pxDist", _pixelCheck.Distance.Verdict).Str("pxDistText", _pixelCheck.Distance.Text).Num("pxDistMargin", _pixelCheck.Distance.Margin, 2);
+            t.Bool("pxFound", _pixelCheck.Found).Num("pxScore", _pixelCheck.Score, 3).Int("pxRows", _pixelCheck.Rows).Str("pxText", _pixelCheck.Text).Num("pxMargin", _pixelCheck.Margin, 2)
+                .Bool("pxOwn", _pixelCheck.OwnName).Bool("pxPass", _pixelPass)
+                .Num("pxMs", _pixelCheck.FinderMs + _pixelCheck.ReaderMs + _pixelCheck.Distance.Ms, 2);
+            if (_pixelCheck.Box is { } pb)
+                t.Box("pxBox", pb);
+        }
+
         if (read is { } r)
             t.Box("readBox", r);
         if (moved is { } m)

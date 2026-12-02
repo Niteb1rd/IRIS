@@ -344,7 +344,7 @@ internal sealed class BracketRenderer : IDisposable
             window.Show();
         if (firstShow || boundsChanged || fitChanged)
             window.AssertTopmost();
-        if (!_bracketDrawn && model.Brackets.Count > 0)
+        if (!_bracketDrawn && HasBracket(model))
         {
             _bracketDrawn = true;
             _firstBracketDrawn();
@@ -410,5 +410,16 @@ internal sealed class BracketRenderer : IDisposable
             return default;
         var whole = new PixelRect(0, 0, bounds.Width, bounds.Height);
         return OverlayWindowFit.Choose(_fit.IsEmpty ? null : _fit, needed.Value, whole, LiveSettings.RenderRoomAroundPx);
+    }
+
+    private static bool HasBracket(OverlayModel model)
+    {
+        foreach (var item in model.Brackets)
+        {
+            if (!item.Underline)
+                return true;
+        }
+
+        return false;
     }
 }

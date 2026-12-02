@@ -4,7 +4,7 @@ using Iris.Core.Overlay;
 
 namespace Iris.Core.Pipeline;
 
-public readonly record struct TrackSample(double Ms, double X, double Y, bool Template = false);
+public readonly record struct TrackSample(double Ms, double X, double Y);
 
 public sealed record MarkerIdentity(string Handle, MatchKind Kind, OverlayColor Color, PanelOrgs Orgs, RsiState Rsi = RsiState.Pending);
 
@@ -24,7 +24,7 @@ public sealed record MarkerRecord(int Id, double BornMs)
 
     public double DistanceWidth { get; init; }
 
-    public bool BornWithSpeedGroup { get; init; }
+    public PixelRect BornLine { get; init; }
 
     public double LineMs { get; init; } = double.NegativeInfinity;
 
@@ -58,11 +58,20 @@ public sealed record MarkerRecord(int Id, double BornMs)
 
     public double NameMs { get; init; } = double.NegativeInfinity;
 
-    public double NameSeenMs { get; init; } = double.NegativeInfinity;
+    public double AgreedMs { get; init; } = double.NegativeInfinity;
 
-    public NameEvidence HitNameEvidence { get; init; }
+    public double VoteSum { get; init; }
 
-    public double HitNameEvidenceMs { get; init; } = double.NegativeInfinity;
+    public double VoteMs { get; init; } = double.NegativeInfinity;
+
+    public double VoteFrameMs { get; init; } = double.NegativeInfinity;
+
+    public double VoteFrameAdded { get; init; }
+
+    public bool VoteHidden { get; init; }
+
+    public double VoteSumAt(double nowMs, PipelineSettings settings) =>
+        VoteSum <= 0 || !(nowMs > VoteMs) ? VoteSum : VoteSum * Math.Pow(0.5, (nowMs - VoteMs) / settings.VoteDecayMs);
 
     public PixelRect? PlateRel { get; init; }
 
@@ -70,11 +79,13 @@ public sealed record MarkerRecord(int Id, double BornMs)
 
     public double OffsetMs { get; init; } = double.NegativeInfinity;
 
-    public NameLineInfo? NameLine { get; init; }
-
     public PlateColor? PlateColour { get; init; }
 
     public double PlateColourMs { get; init; } = double.NegativeInfinity;
+
+    public ReadProgress? Progress { get; init; }
+
+    public double ProgressMs { get; init; } = double.NegativeInfinity;
 
     public MarkerIdentity? Identity { get; init; }
 
@@ -92,9 +103,12 @@ public sealed record MarkerRecord(int Id, double BornMs)
 
     public PipelineGroup? PlateColourBy { get; init; }
 
+    public PipelineGroup? ProgressBy { get; init; }
+
     public static MarkerRecord Born(int id, PixelRect line, double ms, PipelineGroup? by = null) => new(id, ms)
     {
         StatusMs = ms,
+        BornLine = line,
         CentreX = line.X + line.Width / 2.0,
         Top = line.Y,
         Width = line.Width,
@@ -130,20 +144,19 @@ public sealed record MarkerRecord(int Id, double BornMs)
         {
             var newest = Post1.Value.Ms;
             foreach (var sample in Recent)
-                if (!sample.Template)
-                    newest = Math.Max(newest, sample.Ms);
+                newest = Math.Max(newest, sample.Ms);
             windowMs = Math.Max(windowMs, newest - previous.Ms + WindowSlackMs);
         }
-        return Limit(Fit(Recent, windowMs, OffsetMs, hitsOnly: true), maxPxPerMs);
+        return Limit(Fit(Recent, windowMs, OffsetMs), maxPxPerMs);
     }
 
     public (double Vx, double Vy) TrackingVelocity(double windowMs = 0.0, double maxPxPerMs = double.PositiveInfinity) =>
-        Limit(windowMs > 0.0 && Hist1 is not { Template: true } ? Fit(Recent, windowMs, double.NegativeInfinity) : Velocity(Hist0, Hist1), maxPxPerMs);
+        Limit(windowMs > 0.0 ? Fit(Recent, windowMs, double.NegativeInfinity) : Velocity(Hist0, Hist1), maxPxPerMs);
 
     public double MaxSpeedPxPerMs(PipelineSettings settings) => settings.MaxSpeedLinesPerMs * Height;
 
     public bool IsLost(double nowMs, PipelineSettings settings) =>
-        Status == PlateStatus.Confirmed && NameLine is not null && nowMs - LastFoundMs > settings.LostAfterMs;
+        Status == PlateStatus.Confirmed && nowMs - LastFoundMs > settings.LostAfterMs;
 
     public (double X, double Y, double Margin, double DtSec) Predict(double nowMs, PipelineSettings settings, bool lostGrowth = true)
     {
@@ -167,14 +180,14 @@ public sealed record MarkerRecord(int Id, double BornMs)
     public MarkerRecord WithLineBox(double ms, PixelRect line, PipelineGroup? by = null) =>
         this with { CentreX = line.X + line.Width / 2.0, Top = line.Y, Width = line.Width, DistanceWidth = line.Width, Height = line.Height, LineMs = ms, LineBy = by ?? LineBy };
 
-    public MarkerRecord WithSamples(double ms, double centreX, double top, PipelineGroup? by = null, bool template = false, bool nameChecked = true)
+    public MarkerRecord WithSamples(double ms, double centreX, double top, PipelineGroup? by = null, bool nameChecked = true)
     {
-        var sample = new TrackSample(ms, centreX, top, template);
+        var sample = new TrackSample(ms, centreX, top);
         var recent = new TrackSample[Math.Min(Recent.Length + 1, RecentSamples)];
         Array.Copy(Recent, Recent.Length + 1 - recent.Length, recent, 0, recent.Length - 1);
         recent[^1] = sample;
         var record = this with { Hist0 = Hist1, Hist1 = sample, Recent = recent, SamplesBy = by ?? SamplesBy };
-        return MarkedConfirmed && !template && nameChecked && ms >= OffsetMs ? record with { Post0 = Post1, Post1 = sample } : record;
+        return MarkedConfirmed && nameChecked && ms >= OffsetMs ? record with { Post0 = Post1, Post1 = sample } : record;
     }
 
     public MarkerRecord WithFound(double ms) => ms > LastFoundMs ? this with { LastFoundMs = ms } : this;
@@ -182,18 +195,17 @@ public sealed record MarkerRecord(int Id, double BornMs)
     public MarkerRecord AfterHit(double ms, double centreX, double top, double width, double distanceWidth = double.NaN) =>
         WithLine(ms, centreX, top, width, distanceWidth).WithSamples(ms, centreX, top).WithFound(ms);
 
-    private static (double Vx, double Vy) Fit(TrackSample[] samples, double windowMs, double sinceMs, bool hitsOnly = false)
+    private static (double Vx, double Vy) Fit(TrackSample[] samples, double windowMs, double sinceMs)
     {
         if (samples.Length < 2)
             return (0.0, 0.0);
         var newest = double.NegativeInfinity;
         foreach (var s in samples)
-            if (!(hitsOnly && s.Template))
-                newest = Math.Max(newest, s.Ms);
+            newest = Math.Max(newest, s.Ms);
         double n = 0, st = 0, sx = 0, sy = 0;
         foreach (var s in samples)
         {
-            if (s.Ms < newest - windowMs || s.Ms < sinceMs || (hitsOnly && s.Template))
+            if (s.Ms < newest - windowMs || s.Ms < sinceMs)
                 continue;
             n++;
             st += s.Ms;
@@ -209,7 +221,7 @@ public sealed record MarkerRecord(int Id, double BornMs)
         double stt = 0, stx = 0, sty = 0;
         foreach (var s in samples)
         {
-            if (s.Ms < newest - windowMs || s.Ms < sinceMs || (hitsOnly && s.Template))
+            if (s.Ms < newest - windowMs || s.Ms < sinceMs)
                 continue;
             var dt = s.Ms - mt;
             stt += dt * dt;

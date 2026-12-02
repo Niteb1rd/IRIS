@@ -2,8 +2,6 @@ namespace Iris.Core.Pipeline;
 
 public sealed record PipelineSettings
 {
-    public const int LostRefusalSamplesPerMinute = 5;
-
     public static PipelineSettings Default { get; } = new();
 
     public double ScanHz { get; init; } = 4.0;
@@ -24,37 +22,47 @@ public sealed record PipelineSettings
 
     public int StopReads { get; init; } = 3;
 
-    public int RestoredRemeasureReads { get; init; } = 2;
-
-    public int RestoredRemeasureMaxReads { get; init; } = 24;
-
     public double ConfirmedReadHz { get; init; } = 4.0;
 
     public double DisputedReadHz { get; init; } = 12.0;
 
-    public double VoteMinMarginNats { get; init; } = 2.0;
+    public int UnnamedFastReads { get; init; } = 3;
+
+    public double UnnamedReadHz { get; init; } = 4.0;
+
+    public double PixelNameMinMarginNats { get; init; } = 5.0;
+
+    public double PixelDistanceMinMarginNats { get; init; } = 5.0;
+
+    public double PixelWindowWidthLines { get; init; } = 27.0;
+
+    public double PixelWindowAboveLines { get; init; } = 7.5;
+
+    public double PixelWindowBelowLines { get; init; } = 3.0;
+
+    public double PixelMatchCentreLines { get; init; } = 1.5;
+
+    public double PixelMatchTopLines { get; init; } = 1.0;
+
+    public double PixelMatchHeightShare { get; init; } = 0.4;
+
+    public int FinderBirthsPerPass { get; init; } = 3;
+
+    public double BirthCropHoldMs { get; init; } = 150.0;
+
+    public double UnsureLetterMarginNats { get; init; } = 2.0;
 
     public double StrongLetterMarginNats { get; init; } = 5.0;
 
     public int StrongDisproofLetters { get; init; } = 3;
 
-    public int DisproofVotes { get; init; } = 3;
-
-    public int BeliefReserveMax { get; init; } = 3;
-
-    public double BeliefContactLines { get; init; } = 1.0;
-
     public double DisputeEndMs { get; init; } = 500.0;
-
-    public double VoteBlobInkShare { get; init; } = 0.9;
-
-    public double VoteBlobMinWidthLines { get; init; } = 0.5;
 
     public int UnconfirmedCheckFails { get; init; } = 2;
 
-    public int ConfirmedCheckFails { get; init; } = 4;
+    public int ConfirmedCheckFails { get; init; } = 2;
 
-    public int ConfirmedNoTrackChecks { get; init; } = 6;
+    public int ConfirmedNoTrackChecks { get; init; } = 3;
 
     public double StoppedTrackHz { get; init; } = 24.0;
 
@@ -120,8 +128,6 @@ public sealed record PipelineSettings
 
     public double RenderLookAheadMaxMs { get; init; } = 120.0;
 
-    public double PartialAnchorMinPx { get; init; } = 2.0;
-
     public PipelineSettings Adapt(double frameIntervalMs)
     {
         if (!(frameIntervalMs > 0.0) || !double.IsFinite(frameIntervalMs))
@@ -140,37 +146,80 @@ public sealed record PipelineSettings
 
     public int ReadMarginPx { get; init; } = 8;
 
-    public double TemplateThreshold { get; init; } = 0.65;
-
-    public double LostTemplateSpeedPxPerSec { get; init; } = 1500.0;
-
-    public double LostTemplateReachPx { get; init; } = 450.0;
-
-    public double TemplateKeepAliveMaxMs { get; init; } = 10000.0;
-
     public double LineHeightTolerance { get; init; } = 0.3;
 
     public double ClaimedOverlap { get; init; } = 0.3;
 
-    public double TrackWidthGateLines { get; init; } = 0.8;
-
-    public double SplitGapLines { get; init; } = 0.3;
-
-    public double PartialLineMinFraction { get; init; } = 0.4;
-
-    public double PartialEdgeToleranceLines { get; init; } = 0.25;
-
-    public double PartialEdgeMinPx { get; init; } = 3.0;
-
-    public double NameFingerprintMin { get; init; } = 0.6;
-
-    public double ClaimedOverlapTemplate { get; init; } = 0.5;
+    public double ClaimedOverlapCheck { get; init; } = 0.5;
 
     public double ScanCenterX { get; init; } = 0.5;
 
     public double ScanCenterY { get; init; } = 0.40;
 
     public int MaxTrackedMarkers { get; init; } = 48;
+
+    public int MaxConfirmedPlates { get; init; } = 12;
+
+    public double ConfirmedCapMarginLines { get; init; } = 2.0;
+
+    public int BirthPauseUndecided { get; init; } = 2;
+
+    public double BirthDecideMs { get; init; } = 1000.0;
+
+    public int FollowEvery { get; init; } = 4;
+
+    public double FollowMarginLines { get; init; } = 1.0;
+
+    public double FollowMinScore { get; init; } = 0.8;
+
+    public double FollowMaxDrop { get; init; } = 0.1;
+
+    public double FollowMaxAgeMs { get; init; } = 250.0;
+
+    public double FollowJumpLines { get; init; } = 0.75;
+
+    public int FollowCutMinWidthPx { get; init; } = 8;
+
+    public int FollowCutMinHeightPx { get; init; } = 4;
+
+    public double FollowCutMinShare { get; init; } = 0.5;
+
+    public double StoppedFollowAboveLines { get; init; } = 1.25;
+
+    public double StoppedFollowPadLines { get; init; } = 0.25;
+
+    public double StoppedRecutMinScore { get; init; } = 0.9;
+
+    public PipelineSettings WithPixelPath() =>
+        this with { ReadBacked = true, NewbornMissEnds = true };
+
+    public int OffsetMedianReads { get; init; } = 5;
+
+    public double OffsetMoveMinPx { get; init; } = 0.5;
+
+    public bool FinderVotes { get; init; } = true;
+
+    public double FinderLostLookMs { get; init; } = 250.0;
+
+    public bool NewbornMissEnds { get; init; }
+
+    public double NewbornGateScale { get; init; } = 1.41;
+
+    public double VoteRead { get; init; } = 1.0;
+
+    public double VoteShape { get; init; }
+
+    public double VoteAgree { get; init; } = 0.5;
+
+    public double VoteCapFrame { get; init; } = 1.0;
+
+    public double VoteDecayMs { get; init; } = 1000.0;
+
+    public double VoteHide { get; init; } = 1.5;
+
+    public double VoteShow { get; init; } = 0.75;
+
+    public double VoteWiderLines { get; init; } = 1.0;
 
     public int MaxPlateReadHistory { get; init; } = 8;
 
@@ -202,6 +251,10 @@ public sealed record PipelineSettings
 
     public double PanelStaleMs { get; init; } = 5000.0;
 
+    public double DiagnosticKeepMs { get; init; } = 1000.0;
+
+    public int DiagnosticMaxEntries { get; init; } = 8;
+
     public double PanelKeepMaxMs { get; init; } = 30000.0;
 
     public double FreshnessIntervalFactor { get; init; } = 3.0;
@@ -215,18 +268,6 @@ public sealed record PipelineSettings
     public double DuplicateNameReachLines { get; init; } = 16.0;
 
     public double LostDuplicateEndMs { get; init; } = 1000.0;
-
-    public double LostThrottleAfterMs { get; init; } = 1000.0;
-
-    public int LostThrottleEveryFrames { get; init; } = 4;
-
-    public double TallNameRowMaxExtraLines { get; init; } = 1.0;
-
-    public double TallPartMinExtraPx { get; init; } = 2.0;
-
-    public double MinPatchHeightPx { get; init; } = 12.0;
-
-    public double MinPatchWidthPx { get; init; } = 30.0;
 
     public double PatchPadPx { get; init; } = 8.0;
 
@@ -244,12 +285,6 @@ public sealed record PipelineSettings
 
     public double CropBelowLines { get; init; } = 2.0;
 
-    public double LowerLineMinLines { get; init; } = 0.5;
-
-    public double LowerLineMaxLines { get; init; } = 3.0;
-
-    public double LowerLineSharedFraction { get; init; } = 0.5;
-
     public double TrackedLineOverlap { get; init; } = 0.3;
 
     public double TrackedLineOffsetLines { get; init; } = 0.5;
@@ -260,109 +295,39 @@ public sealed record PipelineSettings
 
     public static double SlackMs(double periodMs) => Math.Max(TickSlackMs, periodMs * TickSlackFraction);
 
-    public const double SubPixelMinContrast = 40.0;
-
-    public const double SubPixelFullCoverage = 0.9;
-
-    public const double SubPixelMinWidthFraction = 0.5;
-
-    public const double SubPixelMaxShiftPx = 2.0;
-
-    public const double SubPixelMaxShiftLines = 0.3;
-
     public double MatchSlackPx { get; init; } = 2.0;
 
     public double LineHeightMinTolerancePx { get; init; } = 2.0;
 
     public double MissCost { get; init; } = 3.0;
 
-    public double WidthWeight { get; init; } = 0.5;
+    public int MovedUnseenMissedFrames { get; init; } = 1;
 
-    public double ColourWeight { get; init; } = 0.2;
+    public bool ReadBacked { get; init; }
 
-    public double FingerprintWeight { get; init; } = 1.0;
+    public double ReadBackedMs { get; init; } = 1000.0;
 
-    public double PartialNameMinFraction { get; init; } = 0.3;
+    public int ReadBackedDisagreeReads { get; init; } = 12;
 
-    public double PartialNameMin { get; init; } = 0.8;
-
-    public double PartialNameMargin { get; init; } = 0.1;
-
-    public double PartialNameMinWidthLines { get; init; } = 3.0;
-
-    public double PartialNameCost { get; init; } = 0.2;
-
-    public int KnownNamesMax { get; init; } = 32;
-
-    public double NameAnchorCost { get; init; } = 0.5;
-
-    public double NameAnchorMin { get; init; } = 0.9;
-
-    public double NameUnverifiedMaxMs { get; init; } = 1000.0;
-
-    public double NameUnverifiedWidthLines { get; init; } = 0.3;
-
-    public double NameUnverifiedCost { get; init; } = 0.8;
-
-    public int NameUnverifiedMaxMissed { get; init; } = 1;
-
-    public double NameUnverifiedReachLines { get; init; } = 2.0;
-
-    public double TrackCropEveryMs { get; init; } = 500.0;
-
-    public double TrackCropSampleEveryMs { get; init; } = 5000.0;
-
-    public int TrackCropsPerRun { get; init; } = 600;
-
-    public int TrackCropSamplesPerName { get; init; } = 2;
+    public double CheckSkipAgreedMs { get; init; } = 1000.0;
 
     public int ReadCropsPerPlate { get; init; } = 6;
 
     public int ReadCropsPerRun { get; init; } = 600;
 
-    public int OffCentreCropsPerPlate { get; init; } = 2;
-
     public int ReadCropsUnknownPerRun { get; init; } = 80;
 
     public int UnknownReadDistance { get; init; } = 2;
 
-    public double LossCentreShare { get; init; } = 0.25;
+    public int VerifiedCropsPerName { get; init; } = 4;
 
-    public double LossMinLineHeightPx { get; init; } = 10.0;
-
-    public double LossMaxSpeedLinesPerMs { get; init; } = 0.05;
-
-    public double LossNeighbourLines { get; init; } = 2.0;
-
-    public int LossAfterFrames { get; init; } = 2;
-
-    public double LossCropMarginLines { get; init; } = 1.0;
-
-    public double LossReacquireMs { get; init; } = 1500.0;
-
-    public double LossReacquireReachLines { get; init; } = 2.0;
-
-    public double LossCooldownMs { get; init; } = 10000.0;
+    public int VerifiedCropsPerRun { get; init; } = 800;
 
     public int LossGroupsPerFolder { get; init; } = 1000;
 
-    public double NameCentreTolerancePx { get; init; } = 3.0;
-
-    public double NameGapTolerancePx { get; init; } = 2.0;
-
-    public double NameReachSlackPx { get; init; } = 3.0;
-
-    public int TemplatePad { get; init; } = 2;
-
-    public int MinTemplatePx { get; init; } = 4;
-
     public double MinTemplateSpread { get; init; } = 6.0;
 
-    public double MinSearchReachPx { get; init; } = 6.0;
-
     public int ScanReadWaitMs { get; init; } = 500;
-
-    public const double TemplateFlatSpread = 1.0;
 
     public string? Validate()
     {
@@ -370,26 +335,39 @@ public sealed record PipelineSettings
             return "ScanHz must be above 0 and at most PlateHz.";
         if (MaxReadsPerTick < 1 || ConfirmReads < 1 || StopReads < 1 || UnconfirmedCheckFails < 1 || ConfirmedCheckFails < 1 || ConfirmedNoTrackChecks < 1 || IgnoredReadsLimit < 1)
             return "The read and check counts must be at least 1.";
-        if (!(ConfirmedReadHz > 0 && DisputedReadHz >= ConfirmedReadHz && DisputedReadHz <= PlateHz) || !(VoteMinMarginNats >= 0) || DisproofVotes < 3
-            || !(StrongLetterMarginNats > 0) || StrongDisproofLetters < 1
-            || BeliefReserveMax < 0 || !(BeliefContactLines >= 0) || !(DisputeEndMs > 0)
-            || !(VoteBlobInkShare > 0 && VoteBlobInkShare <= 1) || !(VoteBlobMinWidthLines > 0))
-            return "The identity reads need 0 < ConfirmedReadHz <= DisputedReadHz <= PlateHz, a margin of at least 0, at least 3 disproof votes, a strong-read margin above 0 and at least 1 strong letter, a reserve and contact reach of at least 0, a dispute end above 0 and a blob rule with 0 < share <= 1 and a width above 0.";
-        if (RestoredRemeasureReads < 1 || RestoredRemeasureMaxReads < 0)
-            return "RestoredRemeasureReads must be at least 1 and RestoredRemeasureMaxReads must not be negative.";
+        if (!(ConfirmedReadHz > 0 && DisputedReadHz >= ConfirmedReadHz && DisputedReadHz <= PlateHz) || !(UnsureLetterMarginNats >= 0)
+            || !(StrongLetterMarginNats > 0) || StrongDisproofLetters < 1 || !(DisputeEndMs > 0))
+            return "The identity reads need 0 < ConfirmedReadHz <= DisputedReadHz <= PlateHz, a margin of at least 0, a strong-read margin above 0 and at least 1 strong letter and a dispute end above 0.";
         if (ConfirmSpanMs < 0 || StableWidthLines < 0 || !(StoppedTrackHz > 0))
             return "ConfirmSpanMs and StableWidthLines must not be negative and StoppedTrackHz must be above 0.";
         if (!(LostAfterMs >= 0 && MaxPatchPixels >= 1 && MaxTickPixels >= 1 && MaxPatchWindowShare > 0 && MaxPatchWindowShare <= 1))
             return "LostAfterMs must not be negative, the pixel caps must be at least 1 and the window share of a patch in (0, 1].";
-        if (!(LostSearchGrowLinesPerSec >= 0 && LostSearchMaxLines >= 0 && LostTemplateSpeedPxPerSec >= 0 && LostTemplateReachPx >= 0
-              && PartialLineMinFraction >= 0 && PartialEdgeToleranceLines >= 0 && PartialEdgeMinPx >= 0))
-            return "The lost search, template reach and partial line settings must not be negative.";
-        if (!(TemplateThreshold > 0 && TemplateThreshold <= 1))
-            return "TemplateThreshold must be above 0 and at most 1.";
-        if (!(TemplateKeepAliveMaxMs > 0) || !(LostDuplicateEndMs > 0))
-            return "TemplateKeepAliveMaxMs and LostDuplicateEndMs must be above 0.";
+        if (!(LostSearchGrowLinesPerSec >= 0 && LostSearchMaxLines >= 0))
+            return "The lost search settings must not be negative.";
+        if (!(LostDuplicateEndMs > 0))
+            return "LostDuplicateEndMs must be above 0.";
         if (!(ReadPendingMaxMs > 0))
             return "ReadPendingMaxMs must be above 0.";
+        if (UnnamedFastReads < 1 || !(UnnamedReadHz > 0 && UnnamedReadHz <= PlateHz) || !(PixelNameMinMarginNats >= 0) || !(PixelDistanceMinMarginNats >= 0) || !(PixelWindowWidthLines > 0)
+            || !(PixelWindowAboveLines > 0) || !(PixelWindowBelowLines > 0) || !(PixelMatchCentreLines >= 0) || !(PixelMatchTopLines >= 0) || !(PixelMatchHeightShare >= 0))
+            return "The pixel read path needs UnnamedFastReads >= 1, 0 < UnnamedReadHz <= PlateHz, a margin of at least 0 and positive window and match sizes.";
+        if (MaxConfirmedPlates < 1 || !(ConfirmedCapMarginLines >= 0) || BirthPauseUndecided < 1 || !(BirthDecideMs > 0))
+            return "MaxConfirmedPlates and BirthPauseUndecided must be at least 1, ConfirmedCapMarginLines at least 0 and BirthDecideMs above 0.";
+        if (FollowEvery < 1 || !(FollowMarginLines >= 0) || !(FollowMinScore > 0 && FollowMinScore <= 1) || !(FollowMaxDrop >= 0) || !(FollowMaxAgeMs > 0) || !(FollowJumpLines > 0))
+            return "The template follow needs FollowEvery >= 1, FollowMinScore in (0, 1], a positive age and jump limit and no negative margin or drop.";
+        if (!(StoppedFollowAboveLines >= 0) || !(StoppedFollowPadLines >= 0) || !(StoppedRecutMinScore > 0 && StoppedRecutMinScore <= 1))
+            return "The stopped template follow needs no negative box size and StoppedRecutMinScore in (0, 1].";
+        if (!(VoteRead > 0) || !(VoteShape >= 0 && VoteShape <= VoteRead) || !(VoteAgree >= 0 && VoteAgree < VoteRead) || !(VoteCapFrame > 0) || !(VoteDecayMs > 0)
+            || !(VoteShow >= 0 && VoteShow < VoteHide) || !(VoteWiderLines >= 0) || !(FinderLostLookMs > 0))
+            return "The finder tracking votes need VoteRead > 0, 0 <= VoteShape <= VoteRead, 0 <= VoteAgree < VoteRead, a positive frame cap and decay, 0 <= VoteShow < VoteHide and no negative width.";
+        if (!(NewbornGateScale >= 1))
+            return "NewbornGateScale must be at least 1.";
+        if (OffsetMedianReads < 1 || !(OffsetMoveMinPx >= 0))
+            return "OffsetMedianReads must be at least 1 and OffsetMoveMinPx not negative.";
+        if (!(ReadBackedMs > 0) || ReadBackedDisagreeReads < 1 || !(CheckSkipAgreedMs >= 0))
+            return "The read-backed bracket needs ReadBackedMs above 0, ReadBackedDisagreeReads at least 1 and no negative check skip time.";
+        if (FinderBirthsPerPass < 1 || !(BirthCropHoldMs >= 0))
+            return "FinderBirthsPerPass must be at least 1 and BirthCropHoldMs at least 0.";
         if (BracketKeepMs > LostDuplicateEndMs)
             return "BracketKeepMs must not exceed LostDuplicateEndMs: two lost markers with one name would both draw a bracket.";
         if (MaxTrackedMarkers < 1 || MaxPlateReadHistory < ConfirmReads || MaxPlateReadHistory < StopReads || ConfirmWindowReads < ConfirmReads || MaxPlateReadHistory < ConfirmWindowReads
@@ -397,18 +375,10 @@ public sealed record PipelineSettings
             return "MaxTrackedMarkers must be at least 1, and the read history must hold the reads of a decision.";
         if (!(VelocityWindowMs >= 0 && VelocityWindowFrames > 0 && VelocityWindowMinMs > 0 && LostAfterFrames > 0 && LostAfterMinMs >= 0 && LostAfterMaxMs >= LostAfterMinMs
               && LookAheadFrames > 0 && LookAheadMinMs >= 0 && PredictionErrorGain >= 0 && PredictionErrorSmoothing > 0 && PredictionErrorSmoothing <= 1
-              && BracketKeepMs > 0 && RenderLookAheadMaxMs >= 0 && PartialAnchorMinPx >= 0))
+              && BracketKeepMs > 0 && RenderLookAheadMaxMs >= 0))
             return "The adaptive tracking settings must be positive (the error smoothing at most 1) and the lost-time limits in order.";
-        if (!(PartialNameMinFraction > 0 && PartialNameMinFraction <= 1 && PartialNameMin > 0 && PartialNameMin <= 1 && PartialNameMargin >= 0 && PartialNameMinWidthLines > 0
-              && KnownNamesMax >= 0 && NameUnverifiedMaxMs >= 0 && NameUnverifiedWidthLines >= 0 && NameUnverifiedMaxMissed >= 0 && NameUnverifiedReachLines >= 0 && MaxSpeedLinesPerMs > 0 && TallNameRowMaxExtraLines >= 0 && TallPartMinExtraPx >= 1 && LostThrottleAfterMs >= 0 && LostThrottleEveryFrames >= 1
-              && 1 + WidthWeight * TrackWidthGateLines + ColourWeight + FingerprintWeight * (1 - PartialNameMin) + PartialNameCost < MissCost
-              && NameAnchorMin >= PartialNameMin && NameAnchorMin <= 1
-              && 1 + NameAnchorCost + FingerprintWeight * (1 - NameAnchorMin) < MissCost
-              && 1 + WidthWeight * NameUnverifiedWidthLines + NameUnverifiedCost < MissCost))
-            return "The partial-name and covered-plate settings must be in range, and every pair cost must stay below the miss cost.";
-        if (!(LossCentreShare > 0 && LossCentreShare <= 0.5 && LossMinLineHeightPx >= 0 && LossMaxSpeedLinesPerMs >= 0 && LossNeighbourLines >= 0 && LossAfterFrames >= 1
-              && LossCropMarginLines >= 0 && LossReacquireMs >= 0 && LossReacquireReachLines >= 0 && LossCooldownMs >= 0 && LossGroupsPerFolder >= 0))
-            return "The loss crop settings must not be negative, LossAfterFrames must be at least 1 and LossCentreShare in (0, 0.5].";
+        if (!(MovedUnseenMissedFrames >= 0 && MaxSpeedLinesPerMs > 0 && MissCost > 1 && LossGroupsPerFolder >= 0))
+            return "MovedUnseenMissedFrames and LossGroupsPerFolder must not be negative, MaxSpeedLinesPerMs must be above 0 and MissCost above 1.";
         return null;
     }
 }

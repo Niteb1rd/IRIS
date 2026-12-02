@@ -3,33 +3,21 @@ using OpenCvSharp;
 
 namespace Iris.Core.Pipeline;
 
-public enum LossKind
-{
-    Name,
-    Mining,
-}
-
 public sealed record LossShot(string Role, Mat Image, Rect Window, long Sequence, double FrameMs);
 
 public sealed class LossGroup : IDisposable
 {
-    public LossGroup(LossKind kind, bool unsure, string label, int markerId, IReadOnlyList<LossShot> shots, string sidecar)
+    public LossGroup(bool unsure, string label, IReadOnlyList<LossShot> shots, string sidecar)
     {
-        Kind = kind;
         Unsure = unsure;
         Label = label;
-        MarkerId = markerId;
         Shots = shots;
         Sidecar = sidecar;
     }
 
-    public LossKind Kind { get; }
-
     public bool Unsure { get; }
 
     public string Label { get; }
-
-    public int MarkerId { get; }
 
     public IReadOnlyList<LossShot> Shots { get; }
 

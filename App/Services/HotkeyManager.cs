@@ -77,6 +77,8 @@ public sealed class HotkeyManager : IDisposable
     private readonly string[] _texts = Enumerable.Repeat(string.Empty, Actions.Length).ToArray();
     private readonly string?[] _errors = new string?[Actions.Length];
     private bool _applied;
+    private bool _anyKey;
+    private bool _listening;
     private volatile bool _disposed;
 
     private volatile HookConfig _config = HookConfig.None;
@@ -107,7 +109,7 @@ public sealed class HotkeyManager : IDisposable
         if (_applied && texts.SequenceEqual(_texts))
         {
             if (_session is { State: HookState.Failed })
-                EnsureHooked();
+                Reconcile();
             return;
         }
 
@@ -140,13 +142,27 @@ public sealed class HotkeyManager : IDisposable
 
         _config = new HookConfig(keys);
 
-        if (Array.TrueForAll(keys, k => k is null))
-            StopHookThread();
-        else
-            EnsureHooked();
+        _anyKey = !Array.TrueForAll(keys, k => k is null);
+        Reconcile();
 
         if (!oldErrors.SequenceEqual(_errors))
             StatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetListening(bool listening)
+    {
+        if (_disposed || listening == _listening)
+            return;
+        _listening = listening;
+        Reconcile();
+    }
+
+    private void Reconcile()
+    {
+        if (_listening && _anyKey)
+            EnsureHooked();
+        else
+            StopHookThread();
     }
 
     private void EnsureHooked()
@@ -205,6 +221,11 @@ public sealed class HotkeyManager : IDisposable
                 PostLog($"Hotkeys: the keyboard hook could not be installed (Windows error {code}: {new Win32Exception(code).Message}); hotkeys do not work");
                 return;
             }
+
+            var config = _config;
+            _seenConfig = config;
+            for (var i = 0; i < config.Keys.Length; i++)
+                _held[i] = config.Keys[i] is { } hotkey && IsDown(hotkey.VirtualKey);
 
             session.State = HookState.Running;
             while (!session.Stopping)

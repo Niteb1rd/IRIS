@@ -16,7 +16,7 @@ public enum PipelineGroup
     Mining,
 }
 
-public sealed class PipelineStats : IContrastMaskSink
+public sealed class PipelineStats
 {
     public const int GroupCount = 9;
 
@@ -27,44 +27,42 @@ public sealed class PipelineStats : IContrastMaskSink
     private readonly List<double> _miningSearchMs = new();
     private readonly List<double> _miningReadMs = new();
     private int _miningLocks;
-    private int _lossNames, _lossNamesUnsure, _lossMining, _lossMiningUnsure, _lossOverCap;
+    private int _lossMining, _lossMiningUnsure, _lossOverCap;
     private readonly List<double> _scanReadMs = new();
-    private readonly List<double> _scanMaskMs = new();
-    private readonly List<double> _scanLinesMs = new();
-    private readonly List<double> _scanDistanceMs = new();
     private readonly List<double> _scanChecksMs = new();
-    private readonly List<double> _checkMaskMs = new();
-    private readonly List<double> _checkReadsMs = new();
-    private readonly List<double> _checkTemplatesMs = new();
-    private readonly List<double> _checkRestMs = new();
     private readonly List<double> _checkEachMs = new();
     private int _checksMost;
-    private int _checkReads, _checkReadTries, _checkReadsFound, _checkReadsNoTry, _checkFailOwnName, _checkFailOtherPlate, _checkFailOther;
     private readonly List<double> _trackFindMs = new();
-    private readonly List<double> _trackAssignMs = new();
     private readonly List<double> _trackRestMs = new();
     private int _scanUnavailable;
+    private int _scanPaused;
     private readonly List<double> _readMs = new();
     private readonly List<double> _trackMs = new();
     private readonly List<double> _captureDelayMs = new();
     private int _plateTicks;
     private int _readTicks;
+    private int _pixelReads, _readsSlowed;
+    private int _birthReads, _birthCropsDropped, _birthRefused, _newbornMissed;
+    private int _pixelChecks, _pixelChecksFound, _pixelChecksOwn, _pixelChecksDistanceFailed, _pixelChecksDistanceFailedFound, _pixelChecksDistanceFailedOwn;
+    private readonly List<double> _pixelCheckMs = new();
+    private int _pxDistPass, _pxDistFormat, _pxDistMargin, _pxDistNoRead;
+    private int _plateChecks, _plateChecksPassed, _stoppedChecks, _stoppedChecksPassed, _checksSkipped;
+    private readonly List<double> _plateCheckMs = new();
+    private int _identityPixelReads, _backReads, _backAgreed, _backWaiting, _backUnconfirmed;
+    private readonly List<double> _identityPixelMs = new();
+
+    private int _ftSteps, _ftHits, _ftLostSkipped, _takeBacks, _voteRead, _voteShape;
+    private readonly List<double> _ftMs = new();
+    private readonly List<double> _pixelFinderMs = new(), _pixelReaderMs = new();
     private int _reads;
     private int _saturated;
     private int _unavailable;
     private int _endConfirmedReads;
     private int _endConfirmedNoTracking;
     private int _endUnconfirmed;
-    private int _templateKeepAlives;
-    private int _templateRejects;
-    private int _templateGuardRejects;
-    private int _templateTooLong;
-    private int _templateMoves;
     private int _restored;
     private int _identityReads;
-    private int _disputes;
     private int _identityDisproved;
-    private int _identityExcluded;
     private int _boundaryEnds;
     private int _confirmed;
     private int _stopped;
@@ -75,27 +73,12 @@ public sealed class PipelineStats : IContrastMaskSink
     private long _found;
     private long _confirmedAttempts;
     private long _confirmedFound;
-    private int _contested;
-    private int _partialNames;
     private string _captureMethodText = "window (WGC)";
-    private int _anchoredHits;
-    private int _unverifiedHits;
-    private int _overrides;
-    private NameGateCounts _nameFailed;
-    private int _colourMismatches;
-    private int _lowFingerprints;
-    private int _lostRefused;
-    private int _lostSearchesSkipped;
+    private int _follows, _followEligible;
     private const int Bands = 5;
     private readonly int[] _bandReads = new int[Bands], _bandReadNames = new int[Bands];
     private readonly int[] _bandTracks = new int[Bands], _bandTracksFound = new int[Bands];
     private readonly int[] _bandChecks = new int[Bands], _bandChecksPassed = new int[Bands];
-    private int _lostTemplateSearches, _lostTemplateClipped;
-    private int _contrastMasks;
-    private long _contrastMaskPixels;
-    private long _contrastRulePixels;
-    private readonly List<LostRefusalSample> _lostRefusalSamples = new();
-    private string? _lostRefusalText;
     private double _windowStartMs;
     private int _gameFrames;
     private double _firstGameFrameMs;
@@ -131,78 +114,6 @@ public sealed class PipelineStats : IContrastMaskSink
         {
             lock (_gate)
                 return _endConfirmedReads + _endConfirmedNoTracking + _endUnconfirmed;
-        }
-    }
-
-    public int EndedConfirmedReads
-    {
-        get
-        {
-            lock (_gate)
-                return _endConfirmedReads;
-        }
-    }
-
-    public int EndedConfirmedNoTracking
-    {
-        get
-        {
-            lock (_gate)
-                return _endConfirmedNoTracking;
-        }
-    }
-
-    public int EndedUnconfirmed
-    {
-        get
-        {
-            lock (_gate)
-                return _endUnconfirmed;
-        }
-    }
-
-    public int TemplateKeepAlives
-    {
-        get
-        {
-            lock (_gate)
-                return _templateKeepAlives;
-        }
-    }
-
-    public int LostPlatesRefused
-    {
-        get
-        {
-            lock (_gate)
-                return _lostRefused;
-        }
-    }
-
-    public int TemplateRejects
-    {
-        get
-        {
-            lock (_gate)
-                return _templateRejects;
-        }
-    }
-
-    public int TemplateMoves
-    {
-        get
-        {
-            lock (_gate)
-                return _templateMoves;
-        }
-    }
-
-    public int TemplateGuardRejects
-    {
-        get
-        {
-            lock (_gate)
-                return _templateGuardRejects;
         }
     }
 
@@ -256,16 +167,12 @@ public sealed class PipelineStats : IContrastMaskSink
             _miningLocks++;
     }
 
-    public void AddLossGroup(LossKind kind, bool unsure, bool written)
+    public void AddLossGroup(bool unsure, bool written)
     {
         lock (_gate)
         {
             if (!written)
                 _lossOverCap++;
-            else if (kind == LossKind.Name && unsure)
-                _lossNamesUnsure++;
-            else if (kind == LossKind.Name)
-                _lossNames++;
             else if (unsure)
                 _lossMiningUnsure++;
             else
@@ -365,57 +272,21 @@ public sealed class PipelineStats : IContrastMaskSink
             _scanMs.Add(milliseconds);
     }
 
-    public void AddScanParts(ScanParts parts)
+    public void AddScanChecks(double milliseconds, IReadOnlyCollection<double> eachMs)
     {
         lock (_gate)
         {
-            _scanMaskMs.Add(parts.MaskMs);
-            _scanLinesMs.Add(parts.LinesMs);
-            _scanDistanceMs.Add(parts.DistanceReadsMs);
-        }
-    }
-
-    public void AddScanChecks(double milliseconds)
-    {
-        lock (_gate)
             _scanChecksMs.Add(milliseconds);
-    }
-
-    public void AddScanCheckParts(double maskMs, double readsMs, double templatesMs, double restMs, IReadOnlyCollection<double> eachMs)
-    {
-        lock (_gate)
-        {
-            _checkMaskMs.Add(maskMs);
-            _checkReadsMs.Add(readsMs);
-            _checkTemplatesMs.Add(templatesMs);
-            _checkRestMs.Add(restMs);
             _checkEachMs.AddRange(eachMs);
             _checksMost = Math.Max(_checksMost, eachMs.Count);
         }
     }
 
-    public void AddCheckTries(int tries, int failedOwnName, int failedOtherPlate, int failedOther, bool found)
-    {
-        lock (_gate)
-        {
-            _checkReads++;
-            _checkReadTries += tries;
-            if (found)
-                _checkReadsFound++;
-            if (tries == 0)
-                _checkReadsNoTry++;
-            _checkFailOwnName += failedOwnName;
-            _checkFailOtherPlate += failedOtherPlate;
-            _checkFailOther += failedOther;
-        }
-    }
-
-    public void AddTrackParts(double findMs, double assignMs, double restMs)
+    public void AddTrackParts(double findMs, double restMs)
     {
         lock (_gate)
         {
             _trackFindMs.Add(findMs);
-            _trackAssignMs.Add(assignMs);
             _trackRestMs.Add(restMs);
         }
     }
@@ -427,18 +298,21 @@ public sealed class PipelineStats : IContrastMaskSink
             (string, int, double, double) Row(string stage, List<double> values) => (stage, values.Count, Average(values), LiveStats.Percentile95(values));
             return new[]
             {
-                Row("scan", _scanMs), Row("scan mask", _scanMaskMs), Row("scan lines", _scanLinesMs), Row("scan distance reads", _scanDistanceMs),
-                Row("scan checks", _scanChecksMs), Row("scan checks mask", _checkMaskMs), Row("scan checks reads", _checkReadsMs), Row("scan checks templates", _checkTemplatesMs),
-                Row("scan checks rest", _checkRestMs), Row("scan check each", _checkEachMs), Row("reads", _readMs), Row("tracking", _trackMs), Row("tracking find", _trackFindMs),
-                Row("tracking assign", _trackAssignMs), Row("tracking rest", _trackRestMs),
+                Row("scan", _scanMs), Row("scan checks", _scanChecksMs), Row("scan check each", _checkEachMs), Row("reads", _readMs), Row("tracking", _trackMs), Row("tracking find", _trackFindMs),
+                Row("tracking rest", _trackRestMs),
             };
         }
     }
 
-    public void AddLostSearchSkipped()
+    public void AddFollows(int follows, int eligible)
     {
+        if (eligible <= 0)
+            return;
         lock (_gate)
-            _lostSearchesSkipped++;
+        {
+            _follows += follows;
+            _followEligible += eligible;
+        }
     }
 
     public void AddScanRead(double milliseconds)
@@ -458,6 +332,12 @@ public sealed class PipelineStats : IContrastMaskSink
             _scanUnavailable++;
     }
 
+    public void AddScanPaused()
+    {
+        lock (_gate)
+            _scanPaused++;
+    }
+
     public void AddReadTick(int reads, int budget, double milliseconds)
     {
         if (reads <= 0)
@@ -470,6 +350,179 @@ public sealed class PipelineStats : IContrastMaskSink
                 _saturated++;
             _readMs.Add(milliseconds);
         }
+    }
+
+    public void AddPixelRead(double finderMs, double readerMs)
+    {
+        lock (_gate)
+        {
+            _pixelReads++;
+            if (finderMs > 0)
+                _pixelFinderMs.Add(finderMs);
+            if (readerMs > 0)
+                _pixelReaderMs.Add(readerMs);
+        }
+    }
+
+    public void AddBirthReads(int count)
+    {
+        lock (_gate)
+            _birthReads += count;
+    }
+
+    public void AddBirthRefused()
+    {
+        lock (_gate)
+            _birthRefused++;
+    }
+
+    public void AddNewbornMissed()
+    {
+        lock (_gate)
+            _newbornMissed++;
+    }
+
+    public int NewbornMissed
+    {
+        get
+        {
+            lock (_gate)
+                return _newbornMissed;
+        }
+    }
+
+    public void AddPixelCheck(bool found, bool passed, bool distanceRead, double ms)
+    {
+        lock (_gate)
+        {
+            _pixelChecks++;
+            _pixelChecksFound += found ? 1 : 0;
+            _pixelChecksOwn += passed ? 1 : 0;
+            if (!distanceRead)
+            {
+                _pixelChecksDistanceFailed++;
+                _pixelChecksDistanceFailedFound += found ? 1 : 0;
+                _pixelChecksDistanceFailedOwn += passed ? 1 : 0;
+            }
+
+            _pixelCheckMs.Add(ms);
+        }
+    }
+
+    public void AddPixelDistance(string verdict)
+    {
+        lock (_gate)
+        {
+            switch (verdict)
+            {
+                case "pass":
+                    _pxDistPass++;
+                    break;
+                case "format":
+                    _pxDistFormat++;
+                    break;
+                case "margin":
+                    _pxDistMargin++;
+                    break;
+                case "noread":
+                    _pxDistNoRead++;
+                    break;
+            }
+
+        }
+    }
+
+    public void AddPlateCheck(PlateStatus status, bool passed, double ms)
+    {
+        lock (_gate)
+        {
+            if (status == PlateStatus.Stopped)
+            {
+                _stoppedChecks++;
+                _stoppedChecksPassed += passed ? 1 : 0;
+            }
+            else
+            {
+                _plateChecks++;
+                _plateChecksPassed += passed ? 1 : 0;
+            }
+
+            _plateCheckMs.Add(ms);
+        }
+    }
+
+    public void AddCheckSkipped()
+    {
+        lock (_gate)
+            _checksSkipped++;
+    }
+
+    public void AddIdentityPixelRead(double ms)
+    {
+        lock (_gate)
+        {
+            _identityPixelReads++;
+            _identityPixelMs.Add(ms);
+        }
+    }
+
+    public void AddBackRead(bool agreed, bool waiting)
+    {
+        lock (_gate)
+        {
+            _backReads++;
+            _backAgreed += agreed ? 1 : 0;
+            _backWaiting += waiting ? 1 : 0;
+        }
+    }
+
+    public void AddFinderTrack(int steps, int hits, int lostSkipped, double ms)
+    {
+        lock (_gate)
+        {
+            _ftSteps += steps;
+            _ftHits += hits;
+            _ftLostSkipped += lostSkipped;
+            if (steps > 0)
+                _ftMs.Add(ms);
+        }
+    }
+
+    public void AddTakeBack()
+    {
+        lock (_gate)
+            _takeBacks++;
+    }
+
+    public void AddVoteEvidence(string kind)
+    {
+        lock (_gate)
+        {
+            if (kind == "read")
+                _voteRead++;
+            else
+                _voteShape++;
+        }
+    }
+
+    public void AddBackUnconfirmed()
+    {
+        lock (_gate)
+            _backUnconfirmed++;
+    }
+
+    public void AddBirthCropDropped()
+    {
+        lock (_gate)
+            _birthCropsDropped++;
+    }
+
+    public void AddReadsSlowed(int count)
+    {
+        if (count <= 0)
+            return;
+        lock (_gate)
+            _readsSlowed += count;
     }
 
     public void AddEndConfirmedReads()
@@ -490,36 +543,6 @@ public sealed class PipelineStats : IContrastMaskSink
             _endUnconfirmed++;
     }
 
-    public void AddTemplateKeepAlive()
-    {
-        lock (_gate)
-            _templateKeepAlives++;
-    }
-
-    public void AddTemplateReject()
-    {
-        lock (_gate)
-            _templateRejects++;
-    }
-
-    public void AddTemplateMove()
-    {
-        lock (_gate)
-            _templateMoves++;
-    }
-
-    public void AddTemplateGuardReject()
-    {
-        lock (_gate)
-            _templateGuardRejects++;
-    }
-
-    public void AddTemplateTooLong()
-    {
-        lock (_gate)
-            _templateTooLong++;
-    }
-
     public void AddRestored()
     {
         lock (_gate)
@@ -532,22 +555,10 @@ public sealed class PipelineStats : IContrastMaskSink
             _identityReads++;
     }
 
-    public void AddDispute()
-    {
-        lock (_gate)
-            _disputes++;
-    }
-
     public void AddIdentityDisproved()
     {
         lock (_gate)
             _identityDisproved++;
-    }
-
-    public void AddIdentityExcluded()
-    {
-        lock (_gate)
-            _identityExcluded++;
     }
 
     public void AddBoundaryEnd()
@@ -587,31 +598,6 @@ public sealed class PipelineStats : IContrastMaskSink
             _found += Math.Max(0, found);
             _confirmedAttempts += Math.Max(0, confirmedAttempts);
             _confirmedFound += Math.Max(0, confirmedFound);
-        }
-    }
-
-    public void AddAssignment(bool contested, int overrides, NameGateCounts nameFailed, int colourMismatches = 0, int lowFingerprints = 0, int lostRefused = 0)
-    {
-        lock (_gate)
-        {
-            if (contested)
-                _contested++;
-            _overrides += Math.Max(0, overrides);
-            _nameFailed = new NameGateCounts(
-                _nameFailed.Width + nameFailed.Width, _nameFailed.Gap + nameFailed.Gap, _nameFailed.Centre + nameFailed.Centre, _nameFailed.NotFound + nameFailed.NotFound);
-            _colourMismatches += Math.Max(0, colourMismatches);
-            _lowFingerprints += Math.Max(0, lowFingerprints);
-            _lostRefused += Math.Max(0, lostRefused);
-        }
-    }
-
-    public void AddNameEvidence(int partial, int anchored, int unverified)
-    {
-        lock (_gate)
-        {
-            _partialNames += Math.Max(0, partial);
-            _anchoredHits += Math.Max(0, anchored);
-            _unverifiedHits += Math.Max(0, unverified);
         }
     }
 
@@ -659,49 +645,6 @@ public sealed class PipelineStats : IContrastMaskSink
         }
     }
 
-    public void AddLostTemplateSearch(bool clipped)
-    {
-        lock (_gate)
-        {
-            _lostTemplateSearches++;
-            if (clipped)
-                _lostTemplateClipped++;
-        }
-    }
-
-    public void AddContrastMask(int maskPixels, int contrastPixels)
-    {
-        lock (_gate)
-        {
-            _contrastMasks++;
-            _contrastMaskPixels += Math.Max(0, maskPixels);
-            _contrastRulePixels += Math.Max(0, contrastPixels);
-        }
-    }
-
-    public void AddLostRefusals(IReadOnlyList<LostRefusalSample>? samples)
-    {
-        if (samples is null || samples.Count == 0)
-            return;
-        lock (_gate)
-            foreach (var sample in samples)
-            {
-                if (_lostRefusalSamples.Count >= PipelineSettings.LostRefusalSamplesPerMinute)
-                    break;
-                _lostRefusalSamples.Add(sample);
-            }
-    }
-
-    public string? TakeLostRefusalText()
-    {
-        lock (_gate)
-        {
-            var text = _lostRefusalText;
-            _lostRefusalText = null;
-            return text;
-        }
-    }
-
     public void Restart(double nowMs) => TakeSummary(nowMs, 0, 0, 0);
 
     public bool IsDue(double nowMs, double everyMs)
@@ -722,83 +665,85 @@ public sealed class PipelineStats : IContrastMaskSink
             var confirmedShare = _confirmedAttempts == 0 ? 0.0 : 100.0 * _confirmedFound / _confirmedAttempts;
             var gameRate = LiveStats.FrameRate(_gameFrames, _firstGameFrameMs, _lastGameFrameMs);
             var trackedRate = seconds > 0 ? _trackedFrames / seconds : 0.0;
-            var contrastShare = _contrastMaskPixels == 0 ? 0.0 : 100.0 * _contrastRulePixels / _contrastMaskPixels;
             var cap = trackingCapFps > 0 ? $"cap {trackingCapFps}" : "no cap";
             var line = string.Concat(
-                string.Create(inv, $"Live detection: {_scanMs.Count} scans in {seconds:0} s (average {Average(_scanMs):0.0} ms, p95 {LiveStats.Percentile95(_scanMs):0.0} ms, longest scan {Max(_scanMs):0.0} ms; scan region read after publish: average {Average(_scanReadMs):0.0} ms, p95 {LiveStats.Percentile95(_scanReadMs):0.0} ms, {_scanUnavailable} scan ticks without the scan region; scan parts (average / p95): text mask {Average(_scanMaskMs):0.0} / {LiveStats.Percentile95(_scanMaskMs):0.0} ms, lines and pairs {Average(_scanLinesMs):0.0} / {LiveStats.Percentile95(_scanLinesMs):0.0} ms, distance reads {Average(_scanDistanceMs):0.0} / {LiveStats.Percentile95(_scanDistanceMs):0.0} ms), scan marker checks (average / p95) {Average(_scanChecksMs):0.0} / {LiveStats.Percentile95(_scanChecksMs):0.0} ms "),
-                string.Create(inv, $"(text mask {Average(_checkMaskMs):0.0} / {LiveStats.Percentile95(_checkMaskMs):0.0} ms, lines and reads {Average(_checkReadsMs):0.0} / {LiveStats.Percentile95(_checkReadsMs):0.0} ms, templates {Average(_checkTemplatesMs):0.0} / {LiveStats.Percentile95(_checkTemplatesMs):0.0} ms, rest {Average(_checkRestMs):0.0} / {LiveStats.Percentile95(_checkRestMs):0.0} ms; one check {Average(_checkEachMs):0.00} / {LiveStats.Percentile95(_checkEachMs):0.00} ms, at most {_checksMost} checks a tick), "),
-                string.Create(inv, $"check distance reads: {_checkReadTries} lines tried in {_checkReads} checks, {_checkReadsFound} found a distance, {_checkReadsNoTry} had no line to try; failed tries: own name row {_checkFailOwnName}, another plate {_checkFailOtherPlate}, other {_checkFailOther}; "),
+                string.Create(inv, $"Live detection: {_scanMs.Count} scans in {seconds:0} s (average {Average(_scanMs):0.0} ms, p95 {LiveStats.Percentile95(_scanMs):0.0} ms, longest scan {Max(_scanMs):0.0} ms; scan region read after publish: average {Average(_scanReadMs):0.0} ms, p95 {LiveStats.Percentile95(_scanReadMs):0.0} ms, {_scanUnavailable} scan ticks without the scan region, {_scanPaused} paused while newborn markers were undecided), scan marker checks (average / p95) {Average(_scanChecksMs):0.0} / {LiveStats.Percentile95(_scanChecksMs):0.0} ms "),
+                string.Create(inv, $"(one check {Average(_checkEachMs):0.00} / {LiveStats.Percentile95(_checkEachMs):0.00} ms, at most {_checksMost} checks a tick), "),
                 string.Create(inv, $"{_reads} plate reads in {_readTicks} of {_plateTicks} plate ticks (budget use {use:0.0} of {budget} per tick, {_saturated} ticks at the budget, average {Average(_readMs):0.0} ms, p95 {LiveStats.Percentile95(_readMs):0.0} ms, longest read tick {Max(_readMs):0.0} ms), "),
+                _birthReads + _birthCropsDropped == 0 ? string.Empty
+                    : string.Create(inv, $"first reads from the birth frame {_birthReads} ({_birthCropsDropped} birth crops not used, {_birthRefused} births refused); "),
+                _newbornMissed == 0 ? string.Empty : string.Create(inv, $"newborn markers ended by a missed first tracking step {_newbornMissed}; "),
+                _pixelChecks == 0 ? string.Empty
+                    : string.Create(inv, $"pixel checks of confirmed plates {_pixelChecks}: plate found {_pixelChecksFound}, passed (own name read, every letter past the cut) {_pixelChecksOwn}; where the distance read failed {_pixelChecksDistanceFailed}: plate found {_pixelChecksDistanceFailedFound}, passed {_pixelChecksDistanceFailedOwn}; time average {Average(_pixelCheckMs):0.0} ms, p95 {LiveStats.Percentile95(_pixelCheckMs):0.0} ms; "),
+                _pxDistPass + _pxDistFormat + _pxDistMargin + _pxDistNoRead == 0 ? string.Empty
+                    : string.Create(inv, $"pixel distance reads: {_pxDistPass} passed, {_pxDistFormat} not in the format, {_pxDistMargin} under the margin cut, {_pxDistNoRead} not read; "),
+                _plateChecks + _stoppedChecks + _checksSkipped == 0 ? string.Empty
+                    : string.Create(inv, $"pixel checks of other markers {_plateChecks} ({_plateChecksPassed} passed), of stopped markers {_stoppedChecks} ({_stoppedChecksPassed} passed), time average {Average(_plateCheckMs):0.0} ms, p95 {LiveStats.Percentile95(_plateCheckMs):0.0} ms; confirmed checks skipped (tracked and read-backed) {_checksSkipped}; "),
+                _backReads == 0 ? string.Empty
+                    : string.Create(inv, $"read-backed brackets: {_backReads} reads of confirmed plates ({_identityPixelReads} on the pixel path, average {Average(_identityPixelMs):0.0} ms), {_backAgreed} agreed, {_backWaiting} while the bracket waited, {_backUnconfirmed} plates un-confirmed; "),
+                _ftSteps + _ftLostSkipped + _takeBacks == 0 ? string.Empty
+                    : string.Create(inv, $"finder tracking: {_ftSteps} finder steps of tracked plates, {_ftHits} placed, {_ftLostSkipped} lost plates not searched, {_takeBacks} taken back by a read; finder per tick average {Average(_ftMs):0.0} ms, p95 {LiveStats.Percentile95(_ftMs):0.0} ms; contradiction votes: {_voteRead} reads, {_voteShape} shapes; "),
+                _pixelReads + _readsSlowed == 0 ? string.Empty
+                    : string.Create(inv, $"pixel read path: {_pixelReads} reads, {_readsSlowed} unnamed markers not read (slowed); step times (average / p95): finder window {Average(_pixelFinderMs):0.0} / {LiveStats.Percentile95(_pixelFinderMs):0.0} ms, reader {Average(_pixelReaderMs):0.0} / {LiveStats.Percentile95(_pixelReaderMs):0.0} ms; "),
                 string.Create(inv, $"ticks skipped (worker busy): reads {_skipped[(int)PipelineGroup.Reads]}, scan {_skipped[(int)PipelineGroup.Scan]}; {_unavailable} without a picture; "),
                 string.Create(inv, $"markers tracked {markerAverage:0.0} on average, at most {_markerMax}, {markersNow} now; ended by the marker check: {_endConfirmedReads} confirmed plates by failed distance reads, {_endConfirmedNoTracking} confirmed plates by no tracking hits, {_endUnconfirmed} unconfirmed markers by checks; {_boundaryEnds} left the boundary, {_confirmed} confirmed ({confirmedNow} now), {_restored} restored, {_stopped} stopped; "),
-                string.Create(inv, $"identity: {_identityReads} reads of verified plates, {_disputes} disputes, {_identityDisproved} disproved, {_identityExcluded} excluded; "),
-                string.Create(inv, $"template keep-alives {_templateKeepAlives}, template rejects (below threshold) {_templateRejects}, template guard rejects (other plate) {_templateGuardRejects}, template keep-alives refused (plate lost too long) {_templateTooLong}, lost plates refused (name did not match) {_lostRefused}, lost-plate searches skipped {_lostSearchesSkipped}; lost plates moved to the template's place {_templateMoves}; "),
-                string.Create(inv, $"tracking: {_trackMs.Count} ticks, average {Average(_trackMs):0.000} ms, p95 {LiveStats.Percentile95(_trackMs):0.000} ms, {share:0.0} % of {_attempts} distance lines found; tracking parts (average / p95): line search {Average(_trackFindMs):0.000} / {LiveStats.Percentile95(_trackFindMs):0.000} ms, assignment {Average(_trackAssignMs):0.000} / {LiveStats.Percentile95(_trackAssignMs):0.000} ms, rest {Average(_trackRestMs):0.000} / {LiveStats.Percentile95(_trackRestMs):0.000} ms; "),
-                string.Create(inv, $"confirmed plates: distance line found {confirmedShare:0.0} % of {_confirmedAttempts} tracking attempts; "),
-                string.Create(inv, $"assignment: {_contested} contested frames, {_overrides} assignment overrides, "),
-                string.Create(inv, $"name-line failures: width {_nameFailed.Width}, gap {_nameFailed.Gap}, centre {_nameFailed.Centre}, not found {_nameFailed.NotFound}; colour mismatches {_colourMismatches}, low fingerprint {_lowFingerprints}; "),
-                string.Create(inv, $"covered plates: {_partialNames} hits on a partly covered name row, {_anchoredHits} placed from the name row, {_unverifiedHits} on the distance line alone; "),
-                string.Create(inv, $"contrast mask: {_contrastMasks} masks with bright background, share of mask pixels from the contrast rule {contrastShare:0.0} %; "),
+                string.Create(inv, $"identity: {_identityReads} reads of verified plates, {_identityDisproved} disproved by a strong read; "),
+                string.Create(inv, $"tracking: {_trackMs.Count} ticks, average {Average(_trackMs):0.000} ms, p95 {LiveStats.Percentile95(_trackMs):0.000} ms, {share:0.0} % of {_attempts} distance lines found; tracking parts (average / p95): follows and finder steps {Average(_trackFindMs):0.000} / {LiveStats.Percentile95(_trackFindMs):0.000} ms, rest {Average(_trackRestMs):0.000} / {LiveStats.Percentile95(_trackRestMs):0.000} ms; "),
+                string.Create(inv, $"confirmed plates: distance line found {confirmedShare:0.0} % of {_confirmedAttempts} tracking attempts; template follows {_follows} of {_followEligible} plates' frames that could take one; "),
                 BandText(),
-                string.Create(inv, $"lost-plate template searches {_lostTemplateSearches}, cut short by the check crop {_lostTemplateClipped}; "),
                 string.Create(inv, $"capture: {_captureMethodText}, delay average {Average(_captureDelayMs):0.0} ms, p95 {LiveStats.Percentile95(_captureDelayMs):0.0} ms, late frames {_lateFrames}, worst {_lateWorstMs:0} ms; region readback: {_readbackFull} pictures dropped with every copy batch busy, {_readbackFramesGivenUp} frames given up, {_readbackScansSkipped} scan regions skipped, {_readbackScansGivenUp} given up; "),
                 string.Create(inv, $"game frames ~{gameRate:0}/s, tracked ~{trackedRate:0}/s ({cap}); "),
                 string.Create(inv, $"mining: {_miningSearchMs.Count} searches (average {Average(_miningSearchMs):0.00} ms, p95 {LiveStats.Percentile95(_miningSearchMs):0.00} ms), {_miningLocks} locks, {_miningReadMs.Count} lock reads (average {Average(_miningReadMs):0.00} ms, p95 {LiveStats.Percentile95(_miningReadMs):0.00} ms); "),
-                string.Create(inv, $"loss crops: names {_lossNames} (unsure {_lossNamesUnsure}), mining {_lossMining} (unsure {_lossMiningUnsure}), {_lossOverCap} over the folder cap; "),
+                string.Create(inv, $"loss crops: mining {_lossMining} (unsure {_lossMiningUnsure}), {_lossOverCap} over the folder cap; "),
                 IndexText(index),
                 CpuText(seconds * 1000.0));
-            _lostRefusalText = LostRefusalSample.Text(_lostRefusalSamples);
-            _lostRefusalSamples.Clear();
             _scanMs.Clear();
-            _scanMaskMs.Clear();
-            _scanLinesMs.Clear();
             _scanChecksMs.Clear();
-            _checkMaskMs.Clear();
-            _checkReadsMs.Clear();
-            _checkTemplatesMs.Clear();
-            _checkRestMs.Clear();
             _checkEachMs.Clear();
             _checksMost = 0;
-            _checkReads = _checkReadTries = _checkReadsFound = _checkReadsNoTry = _checkFailOwnName = _checkFailOtherPlate = _checkFailOther = 0;
             _trackFindMs.Clear();
-            _trackAssignMs.Clear();
             _trackRestMs.Clear();
-            _scanDistanceMs.Clear();
-            _lostSearchesSkipped = 0;
+            _follows = _followEligible = 0;
             _miningSearchMs.Clear();
             _miningReadMs.Clear();
             _miningLocks = 0;
-            _lossNames = _lossNamesUnsure = _lossMining = _lossMiningUnsure = _lossOverCap = 0;
+            _lossMining = _lossMiningUnsure = _lossOverCap = 0;
             _scanReadMs.Clear();
             _scanUnavailable = 0;
+            _scanPaused = 0;
             _readMs.Clear();
             _trackMs.Clear();
             _captureDelayMs.Clear();
             _plateTicks = _readTicks = _reads = _saturated = _unavailable = 0;
+            _pixelReads = _readsSlowed = 0;
+            _birthReads = _birthCropsDropped = _birthRefused = _newbornMissed = 0;
+            _pixelChecks = _pixelChecksFound = _pixelChecksOwn = _pixelChecksDistanceFailed = _pixelChecksDistanceFailedFound = _pixelChecksDistanceFailedOwn = 0;
+            _pixelCheckMs.Clear();
+            _pxDistPass = _pxDistFormat = _pxDistMargin = _pxDistNoRead = 0;
+            _plateChecks = _plateChecksPassed = _stoppedChecks = _stoppedChecksPassed = _checksSkipped = 0;
+            _plateCheckMs.Clear();
+            _identityPixelReads = _backReads = _backAgreed = _backWaiting = _backUnconfirmed = 0;
+            _identityPixelMs.Clear();
+            _ftSteps = _ftHits = _ftLostSkipped = _takeBacks = _voteRead = _voteShape = 0;
+            _ftMs.Clear();
+            _pixelFinderMs.Clear();
+            _pixelReaderMs.Clear();
             Array.Clear(_skipped);
             Array.Clear(_busyMs);
             _endConfirmedReads = _endConfirmedNoTracking = _endUnconfirmed = _restored = 0;
-            _identityReads = _disputes = _identityDisproved = _identityExcluded = 0;
-            _templateKeepAlives = _templateRejects = _templateGuardRejects = _templateTooLong = _templateMoves = 0;
+            _identityReads = _identityDisproved = 0;
             _boundaryEnds = _confirmed = _stopped = 0;
             _markerSum = 0;
             _markerSamples = 0;
             _markerMax = 0;
             _attempts = _found = 0;
             _confirmedAttempts = _confirmedFound = 0;
-            _contested = _overrides = 0;
-            _nameFailed = default;
-            _colourMismatches = _lowFingerprints = _lostRefused = 0;
-            _partialNames = _anchoredHits = _unverifiedHits = 0;
-            _contrastMasks = 0;
             Array.Clear(_bandReads);
             Array.Clear(_bandReadNames);
             Array.Clear(_bandTracks);
             Array.Clear(_bandTracksFound);
             Array.Clear(_bandChecks);
             Array.Clear(_bandChecksPassed);
-            _lostTemplateSearches = _lostTemplateClipped = 0;
-            _contrastMaskPixels = _contrastRulePixels = 0;
             _gameFrames = 0;
             _trackedFrames = 0;
             _lateFrames = 0;

@@ -12,9 +12,10 @@ public sealed class SyncPipeline : IUpdateSink, IDisposable
     private readonly PipelineStats? _stats;
     private double _lastPublishedAtMs = double.NegativeInfinity;
     private bool _started;
+    private readonly List<IDisposable> _pixelParts = new();
 
     public SyncPipeline(
-        PipelineSettings settings, PipelineEnvironment environment, ILineTracker tracker, ILineTracker stoppedTracker, IPlateImageOps ops, ITemplateMatcher? matcher,
+        PipelineSettings settings, PipelineEnvironment environment,
         PlateNameJudge judge, SessionExclusions session, SocialConfig config, PipelineStats? stats = null, ILog? log = null, IClock? wallClock = null, INameResolver? resolver = null,
         IndexCounters? counters = null, INameSource? names = null, SessionNames? sessionNames = null)
     {
@@ -24,17 +25,20 @@ public sealed class SyncPipeline : IUpdateSink, IDisposable
         Clock = new ManualMonotonicClock();
         Index = new MarkerIndex(settings, counters ?? new IndexCounters());
         Hub = new FrameHub();
-        Tracking = new TrackingWorker(settings, tracker, this, Clock, stats);
-        Stopped = new StoppedWorker(settings, stoppedTracker, this, Clock);
-        Scan = new ScanWorker(settings, ops, matcher, this, Clock, stats, log, wallClock);
+        Tracking = new TrackingWorker(settings, this, Clock, stats);
+        Stopped = new StoppedWorker(settings, this, Clock);
+        Scan = new ScanWorker(settings, this, Clock, stats, log, wallClock);
         var known = sessionNames ?? new SessionNames();
-        Reads = new ReadsWorker(settings, ops, judge, session, this, Clock, known, stats, log, wallClock, resolver);
+        Reads = new ReadsWorker(settings, judge, session, this, Clock, known, stats, log, wallClock, resolver) { BirthCrops = BirthCrops };
+        Scan.BirthCrops = BirthCrops;
         Cache = new CacheWorker(names, known, this, LiveSettings.Default, log, wallClock);
         _readClock = new RateClock(settings.PlateHz);
         _scanClock = new RateClock(settings.ScanHz);
     }
 
     public MarkerIndex Index { get; }
+
+    public BirthCrops BirthCrops { get; } = new();
 
     public FrameHub Hub { get; }
 
@@ -55,6 +59,31 @@ public sealed class SyncPipeline : IUpdateSink, IDisposable
     public CacheWorker Cache { get; }
 
     public IndexSnapshot Snapshot => Index.Current;
+
+    public void UsePixelPath(ILog? faults = null)
+    {
+        if (Scan.Finder is not null)
+            throw new InvalidOperationException("The pixel path is already attached.");
+        var (file, name, calibration) = ShippedModels.LoadFinder();
+        FinderPass Finder() => new(file, name, calibration);
+
+        PixelReadPath Path()
+        {
+            var path = new PixelReadPath(Finder(), ShippedModels.LoadReader(), ShippedModels.ReaderName);
+            _pixelParts.Add(path);
+            return path;
+        }
+
+        var scanFinder = Finder();
+        _pixelParts.Add(scanFinder);
+        Scan.Finder = scanFinder;
+        Scan.CheckPath = Path();
+        Reads.Pixel = Path();
+        Tracking.Finder = Finder();
+        Scan.FaultLog = faults;
+        Reads.FaultLog = faults;
+        Tracking.FinderFailed = faults is null ? null : text => faults.Write(DateTimeOffset.UtcNow, "Finder tracking failed, no plate is tracked from now on: " + text);
+    }
 
     public void Submit(IReadOnlyList<IndexUpdate> updates)
     {
@@ -127,6 +156,12 @@ public sealed class SyncPipeline : IUpdateSink, IDisposable
     public void Dispose()
     {
         Scan.Dispose();
+        Tracking.Dispose();
+        foreach (var part in _pixelParts)
+            part.Dispose();
+        Stopped.Dispose();
+        Reads.DropBirthCrops();
+        BirthCrops.Dispose();
         Cache.Dispose();
         Hub.Dispose();
     }

@@ -2,10 +2,9 @@ using Iris.Core.Overlay;
 
 namespace Iris.Core.Pipeline;
 
-public sealed class StoppedWorker
+public sealed partial class StoppedWorker : IDisposable
 {
     private PipelineSettings _settings;
-    private readonly ILineTracker _tracker;
     private readonly IUpdateSink _sink;
     private readonly IMonotonicClock _clock;
     private readonly TrackingSchedule _schedule = new();
@@ -13,10 +12,9 @@ public sealed class StoppedWorker
 
     public ITraceSink? Trace { get; set; }
 
-    public StoppedWorker(PipelineSettings settings, ILineTracker tracker, IUpdateSink sink, IMonotonicClock clock)
+    public StoppedWorker(PipelineSettings settings, IUpdateSink sink, IMonotonicClock clock)
     {
         _settings = settings;
-        _tracker = tracker;
         _sink = sink;
         _clock = clock;
     }
@@ -31,9 +29,11 @@ public sealed class StoppedWorker
         {
             _epoch = snapshot.Epoch;
             _schedule.Reset();
+            ClearBoxes();
         }
 
         var stopped = snapshot.Markers.Where(m => m.Status == PlateStatus.Stopped).ToList();
+        ForgetBoxes(stopped);
         if (stopped.Count == 0)
             return;
 
@@ -62,22 +62,14 @@ public sealed class StoppedWorker
             traceLine?.Int("seq", frame.Sequence).Num("fms", frameMs).Int("mid", marker.Id).Box("line", marker.Line).Bool("patch", regions.ContainsKey(marker.Id));
             if (regions.TryGetValue(marker.Id, out var region) && !region.Image.Empty())
             {
-                var (px, py, margin, _) = marker.Predict(frameMs, _settings);
-                var plan = new PatchPlan(marker.Id, region.Region, px, py, margin);
-                if (_tracker.LocateLine(region.Image, plan, marker.Height, claimed) is { } line)
+                var (px, py, _, _) = marker.Predict(frameMs, _settings);
+                if (Follow(marker, region, px, py, frameMs, interval, claimed, traceLine) is { } hit)
                 {
-                    claimed.Add(line);
-                    var stored = PartialLine.StoredWidth(marker);
-                    var gate = _settings.TrackWidthGateLines * marker.Height;
-                    var speed = PartialLine.HasSpeedGroup(marker, _settings);
-                    var isPartial = !speed && PartialLine.IsShorter(line.Width, stored, marker.Height, _settings) && PartialLine.LeftEdgeFits(line.X, px, marker.Height, _settings);
-                    var wholeFromPart = speed && Math.Abs(line.Width - stored) <= gate && Math.Abs(line.Width - marker.Width) > gate;
-                    var lineWidth = isPartial || wholeFromPart ? marker.Width : line.Width;
-                    var distanceWidth = wholeFromPart ? line.Width : speed && line.Width > stored + gate ? stored : double.NaN;
-                    var centre = line.X + lineWidth / 2.0;
-                    record = marker.AfterHit(frameMs, centre, line.Y, lineWidth, distanceWidth);
-                    updates.Add(new TrackingHitUpdate(PipelineGroup.Stopped, frameMs, epoch, marker.Id, centre, line.Y, lineWidth, distanceWidth, NameChecked: false));
-                    traceLine?.Box("hit", line).Num("hitCx", centre).Num("hitW", lineWidth).Bool("partial", isPartial);
+                    claimed.Add(hit);
+                    var cx = hit.X + marker.Width / 2.0;
+                    record = marker.AfterHit(frameMs, cx, hit.Y, marker.Width, marker.DistanceWidth);
+                    updates.Add(new TrackingHitUpdate(PipelineGroup.Stopped, frameMs, epoch, marker.Id, cx, hit.Y, marker.Width, marker.DistanceWidth, NameChecked: false));
+                    traceLine?.Box("hit", hit).Num("hitCx", cx).Num("hitW", marker.Width).Bool("partial", false);
                 }
             }
 
@@ -107,7 +99,7 @@ public sealed class StoppedWorker
         {
             if (ended.Contains(id))
                 continue;
-            if (RegionPlanner.TrackingPatch(record, frameMs, interval, false, width, height, _settings, out var expiryMs) is not { } rect)
+            if (RegionPlanner.TrackingPatch(record, frameMs, interval, width, height, _settings, out var expiryMs) is not { } rect)
                 continue;
             var expires = frameMs + expiryMs;
             var spec = new RequestSpec(PipelineGroup.Stopped, RequestKind.StoppedRegion, RegionPlanner.ToPixelRect(rect), 0, frameMs, nowMs, expires, false);

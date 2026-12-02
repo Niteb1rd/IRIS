@@ -22,6 +22,8 @@ public sealed class IndexSnapshot
 
     public IReadOnlyList<MarkerRecord> RecentlyEnded { get; init; } = Array.Empty<MarkerRecord>();
 
+    public IReadOnlyList<EndedMarker> EndedUnlisted { get; init; } = Array.Empty<EndedMarker>();
+
     public double NewFrameMs { get; init; } = double.NegativeInfinity;
 
     public double TrackedFrameMs { get; init; } = double.NegativeInfinity;
@@ -48,9 +50,6 @@ public sealed class IndexSnapshot
 
     public bool BlankPictureNote { get; init; }
 
-    public AberrationState Aberration { get; init; }
-
-    public bool AberrationNote { get; init; }
 
     public Iris.Core.Mining.MiningState? Mining { get; init; }
 

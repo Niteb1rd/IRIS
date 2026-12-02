@@ -2,8 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Globalization;
-using System.IO;
 using System.Threading;
 using System.Windows.Threading;
 using Iris.Core.Config;
@@ -35,8 +33,6 @@ public sealed partial class LiveDetectionService
                 Notify(snapshot);
                 if (!_services.Milestones.PipelineDone)
                     NoteMilestones(snapshot);
-                if (snapshot.Aberration == AberrationState.On && !_services.Milestones.AberrationSeen)
-                    _services.Milestones.AberrationDetected();
                 lastProblem = null;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -69,7 +65,8 @@ public sealed partial class LiveDetectionService
     private void Notify(IndexSnapshot snapshot)
     {
         var at = _clock.NowMs;
-        var model = IndexModel.ModelAt(snapshot, at, _pipe, _live, _lastShown, _services.Settings.TrackingLossDisplaySeconds * 1000.0);
+        var model = IndexModel.ModelAt(snapshot, at, _pipe, _live, _lastShown, _services.Settings.TrackingLossDisplaySeconds * 1000.0,
+            diagnostic: _services.IsDiagnosticViewOn);
         var stalled = at - _lastIndexPublishMs > IndexModel.FreshnessLimitMs(snapshot, _pipe);
         _lastIndexPublishMs = at;
         var last = _lastShown;
@@ -113,18 +110,15 @@ public sealed partial class LiveDetectionService
         }
     }
 
-    private bool Ready(out PipelineEnvironment environment, out NameplateReader reader)
+    private bool Ready(out PipelineEnvironment environment)
     {
         environment = _environment!;
-        reader = _reader!;
-        return _running && _environment is not null && _reader is not null;
+        return _running && _environment is not null;
     }
 
     private void TrackingLoop()
     {
         using var subscription = _index.Subscribe(IndexTrigger.NewFrame);
-        NameplateDetector? finder = null;
-        MarkerTracker? tracker = null;
         TrackingWorker? worker = null;
         var height = 0;
         var usage = CpuUsage.Normal;
@@ -134,18 +128,17 @@ public sealed partial class LiveDetectionService
             RunWorker("tracking", PipelineGroup.Tracking, () =>
             {
                 subscription.Wait(LiveSettings.WorkerIdleWaitMs);
-                if (!Ready(out var env, out var reader))
+                if (!Ready(out var env))
                     return;
                 if (worker is null || height != env.WindowHeight)
                 {
-                    finder?.Dispose();
-                    var settings = NameplateDetectorSettings.Default with { RegionLeft = 0.0, RegionRight = 1.0, RegionTop = 0.0, RegionBottom = 1.0, ScaleHeight = env.WindowHeight };
-                    finder = new NameplateDetector(reader, settings) { ContrastSink = _stats };
-                    tracker = new MarkerTracker(_pipe, finder, env.WindowHeight);
+                    worker?.Dispose();
                     usage = _services.Settings.CpuUsage;
-                    worker = new TrackingWorker(Rated(usage), tracker, _queue, _clock, _stats)
+                    worker = new TrackingWorker(Rated(usage), _queue, _clock, _stats)
                     {
-                        Trace = _trace, KeepCrop = AppVersion.Diagnostics ? KeepTrackingCrop : null, KeepLoss = AppVersion.Diagnostics ? KeepLossGroup : null,
+                        Trace = _trace,
+                        Finder = _liveFinder is { } live ? new FinderPass(live.File, live.Name, live.Calibration) : null,
+                        FinderFailed = text => Log("Finder tracking failed, no plate is tracked from now on: " + text),
                     };
                     height = env.WindowHeight;
                 }
@@ -173,14 +166,13 @@ public sealed partial class LiveDetectionService
         }
         finally
         {
-            finder?.Dispose();
+            worker?.Dispose();
         }
     }
 
     private void StoppedLoop()
     {
         using var subscription = _index.Subscribe(IndexTrigger.NewFrame);
-        NameplateDetector? finder = null;
         StoppedWorker? worker = null;
         var height = 0;
         var usage = CpuUsage.Normal;
@@ -190,16 +182,13 @@ public sealed partial class LiveDetectionService
             RunWorker("stopped", PipelineGroup.Stopped, () =>
             {
                 subscription.Wait(LiveSettings.WorkerIdleWaitMs);
-                if (!Ready(out var env, out var reader))
+                if (!Ready(out var env))
                     return;
                 if (worker is null || height != env.WindowHeight)
                 {
-                    finder?.Dispose();
-                    var settings = NameplateDetectorSettings.Default with { RegionLeft = 0.0, RegionRight = 1.0, RegionTop = 0.0, RegionBottom = 1.0, ScaleHeight = env.WindowHeight };
-                    finder = new NameplateDetector(reader, settings) { ContrastSink = _stats };
-                    var tracker = new MarkerTracker(_pipe, finder, env.WindowHeight);
+                    worker?.Dispose();
                     usage = _services.Settings.CpuUsage;
-                    worker = new StoppedWorker(Rated(usage), tracker, _queue, _clock) { Trace = _trace };
+                    worker = new StoppedWorker(Rated(usage), _queue, _clock) { Trace = _trace };
                     height = env.WindowHeight;
                 }
                 else if (_services.Settings.CpuUsage != usage)
@@ -227,7 +216,7 @@ public sealed partial class LiveDetectionService
         }
         finally
         {
-            finder?.Dispose();
+            worker?.Dispose();
         }
     }
 
@@ -240,7 +229,7 @@ public sealed partial class LiveDetectionService
         var usage = _services.Settings.CpuUsage;
         var rate = new RateClock(Rated(usage).PlateHz);
         ReadsWorker? worker = null;
-        DetectorImageOps? ops = null;
+        PixelReadPath? pixel = null;
         var engineRetryAtMs = 0.0;
         var engineFailures = 0;
         string? lastEngineProblem = null;
@@ -249,7 +238,7 @@ public sealed partial class LiveDetectionService
         {
             RunWorker("reads", PipelineGroup.Reads, () =>
             {
-                if (!Ready(out var env, out var reader))
+                if (!Ready(out var env))
                 {
                     rate.Reset();
                     subscription.Wait(LiveSettings.WorkerIdleWaitMs);
@@ -267,6 +256,9 @@ public sealed partial class LiveDetectionService
                     try
                     {
                         worker = StartReads(Rated(usage));
+                        pixel ??= LoadPixelPath();
+                        worker.Pixel = pixel;
+                        worker.BirthCrops = _birthCrops;
                         engineFailures = 0;
                         lastEngineProblem = null;
                     }
@@ -286,14 +278,7 @@ public sealed partial class LiveDetectionService
                     }
                 }
 
-                if (ops is null || !ops.Geometry.Matches(env.WindowWidth, env.WindowHeight, env.Boundary))
-                {
-                    var previous = ops;
-                    ops = new DetectorImageOps(reader, env.Geometry, NameplateDetectorSettings.Default, _stats);
-                    worker.Ops = ops;
-                    previous?.Dispose();
-                }
-
+                worker.PublishProgress = _services.IsDiagnosticViewOn;
                 if (_services.Settings.CpuUsage != usage)
                 {
                     usage = _services.Settings.CpuUsage;
@@ -326,8 +311,37 @@ public sealed partial class LiveDetectionService
         finally
         {
             worker?.DropAllKept();
-            ops?.Dispose();
+            worker?.DropBirthCrops();
+            _birthCrops.Clear();
+            pixel?.Dispose();
         }
+    }
+
+    private PixelReadPath? LoadPixelPath(bool forChecks = false)
+    {
+        if (_liveFinder is not { } finder)
+            return null;
+        PixelReader reader;
+        try
+        {
+            reader = ShippedModels.LoadReader();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log((forChecks ? "Pixel checks" : "Pixel read path") + ": off (" + ex.GetType().Name + ": " + ex.Message + ")");
+            return null;
+        }
+
+        var path = new PixelReadPath(new FinderPass(finder.File, finder.Name, finder.Calibration), reader, ShippedModels.ReaderName);
+        if (forChecks)
+        {
+            Log("Pixel checks: " + ShippedModels.ReaderName + " on finder " + finder.Name + " windows at every marker's check: the finder's plate on its line with its distance box read as a distance by the reader passes, for an unconfirmed or unclear marker only with a name row (a confirmed plate's own name read there passes too)");
+            return path;
+        }
+
+        Log("Pixel read path: " + ShippedModels.ReaderName + " (" + reader.Arithmetic + ") reads unconfirmed plates on finder " + finder.Name
+            + " windows, its distance reads decide the distance line, and it reads confirmed plates' identity on finder windows (their name offsets follow the agreeing reads)");
+        return path;
     }
 
     private void CacheLoop()
@@ -368,32 +382,45 @@ public sealed partial class LiveDetectionService
         var usage = _services.Settings.CpuUsage;
         var rate = new RateClock(Rated(usage).ScanHz);
         ScanWorker? worker = null;
-        DetectorImageOps? ops = null;
-        TemplateMatcher? matcher = null;
         MiningSignalReader? miningReader = null;
+        var finder = _liveFinder is { } live ? new FinderPass(live.File, live.Name, live.Calibration) : null;
+        PixelReadPath? checkPath = null;
+        var checkPathTried = false;
         try
         {
             RunWorker("scan", PipelineGroup.Scan, () =>
             {
-                if (!Ready(out var env, out var reader))
+                if (!Ready(out var env))
                 {
                     rate.Reset();
                     subscription.Wait(LiveSettings.WorkerIdleWaitMs);
                     return;
                 }
 
-                if (worker is null || ops is null || !ops.Geometry.Matches(env.WindowWidth, env.WindowHeight, env.Boundary))
+                if (worker is null)
                 {
-                    var previous = ops;
-                    ops = new DetectorImageOps(reader, env.Geometry, NameplateDetectorSettings.Default, _stats);
-                    matcher ??= new TemplateMatcher();
                     miningReader ??= new MiningSignalReader(_mining);
-                    worker ??= new ScanWorker(Rated(usage), ops, matcher, _queue, _clock, _stats, DiagnosticLog, _services.Clock)
+                    worker = new ScanWorker(Rated(usage), _queue, _clock, _stats, DiagnosticLog, _services.Clock)
                     {
                         Trace = _trace, Mining = miningReader, MiningTables = _miningTables, MiningLocked = OnMiningLocked,
+                        Finder = finder, BirthCrops = finder is null ? null : _birthCrops, FaultLog = _services.Log,
                     };
-                    worker.Ops = ops;
-                    previous?.Dispose();
+                    if (!checkPathTried)
+                    {
+                        checkPathTried = true;
+                        try
+                        {
+                            checkPath = LoadPixelPath(forChecks: true);
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            Log("Pixel checks: off (" + ex.GetType().Name + ": " + ex.Message + ")");
+                        }
+
+                        if (checkPath is null)
+                            Log("Pixel checks: none: every marker fails its checks and ends");
+                        worker.CheckPath = checkPath;
+                    }
                 }
 
                 if (_services.Settings.CpuUsage != usage)
@@ -426,9 +453,9 @@ public sealed partial class LiveDetectionService
         finally
         {
             worker?.Dispose();
-            ops?.Dispose();
-            matcher?.Dispose();
             miningReader?.Dispose();
+            finder?.Dispose();
+            checkPath?.Dispose();
         }
     }
 
@@ -516,9 +543,10 @@ public sealed partial class LiveDetectionService
     {
         var judge = new PlateNameJudge(
             _services.Exclusions, _sessionExclusions, LookupCachedOrgs, (sid, handle) => _services.Database.IsOrgMember(sid, handle), _live);
-        return new ReadsWorker(rated, new NullImageOps(), judge, _sessionExclusions, _queue, _clock, _sessionNames, _stats, DiagnosticLog, _services.Clock)
+        return new ReadsWorker(rated, judge, _sessionExclusions, _queue, _clock, _sessionNames, _stats, DiagnosticLog, _services.Clock)
         {
-            Trace = _trace, KeepCrop = AppVersion.Diagnostics ? KeepReadCrop : null,
+            Trace = _trace, KeepCrop = AppVersion.Diagnostics ? KeepReadCrop : null, KeepVerifiedCrop = AppVersion.Diagnostics ? KeepVerifiedReadCrop : null,
+            FaultLog = _services.Log,
         };
     }
 

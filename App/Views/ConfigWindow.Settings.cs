@@ -52,6 +52,10 @@ public partial class ConfigWindow
         BoundaryLeftSlider.Value = settings.BoundaryLeft;
         BoundaryRightSlider.Value = settings.BoundaryRight;
         CpuUsageCombo.SelectedIndex = (int)settings.CpuUsage;
+        DeveloperTraceRow.Visibility = AppVersion.Diagnostics ? Visibility.Visible : Visibility.Collapsed;
+        DeveloperTraceCombo.SelectedIndex = (int)settings.DeveloperTrace;
+        DiagnosticViewCheck.Visibility = DeveloperTraceRow.Visibility;
+        DiagnosticViewCheck.IsChecked = settings.DiagnosticView;
         TrackingLossCombo.SelectedIndex = TrackingLossIndex(settings.TrackingLossDisplaySeconds);
         CaptureMethodCombo.SelectedIndex = settings.CaptureMethod == CaptureMethod.WindowCapture ? 1 : 0;
         _visibleInCaptureStored = settings.OverlayVisibleInCapture;
@@ -100,6 +104,8 @@ public partial class ConfigWindow
         BoundaryLeft = (int)Math.Round(BoundaryLeftSlider.Value),
         BoundaryRight = (int)Math.Round(BoundaryRightSlider.Value),
         CpuUsage = SelectedCpuUsage(),
+        DeveloperTrace = SelectedTraceMode(),
+        DiagnosticView = DiagnosticViewCheck.IsChecked == true,
         TrackingLossDisplaySeconds = TrackingLossCombo.SelectedIndex >= 0
             ? AppSettings.TrackingLossSecondsMin + TrackingLossCombo.SelectedIndex * AppSettings.TrackingLossSecondsStep
             : _services.Settings.TrackingLossDisplaySeconds,
@@ -361,6 +367,11 @@ public partial class ConfigWindow
     }
 
     private void OnPanelOrgOptionChanged(object sender, RoutedEventArgs e) => OverlayValuesChanged();
+
+    private TraceMode SelectedTraceMode() =>
+        DeveloperTraceCombo is null || DeveloperTraceCombo.SelectedIndex < 0
+            ? _services.Settings.DeveloperTrace
+            : (TraceMode)Math.Clamp(DeveloperTraceCombo.SelectedIndex, (int)TraceMode.All, (int)TraceMode.Off);
 
     private CpuUsage SelectedCpuUsage() =>
         CpuUsageCombo is null || CpuUsageCombo.SelectedIndex < 0

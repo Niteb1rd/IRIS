@@ -64,7 +64,6 @@ public sealed class ScanGeometry
             RegionRight = Math.Min(1.0, (x1 - cx0 + 0.25) / w),
             RegionTop = (y0 - cy0 + 0.25) / h,
             RegionBottom = Math.Min(1.0, (y1 - cy0 + 0.25) / h),
-            ScaleHeight = windowHeight,
         };
         if (settings.Validate() is not null)
             return false;

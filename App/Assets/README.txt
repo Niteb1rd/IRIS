@@ -30,13 +30,11 @@ Settings > Capture > Capture Method:
 - DD (Desktop Duplication), the default: has better frame rates and tracking. IRIS's overlay cannot be seen in streams, recordings and screenshots.
 - WGC (Windows Graphics Capture): allows "Show overlay in screenshots and recordings", so the overlay can appear in streams and recordings. It also uses some VRAM.
 
-For better tracking, turn on Nvidia Low Latency Mode or AMD Anti-Lag.
-
-Names read best with Chromatic Aberration turned off in Star Citizen's graphics settings. IRIS shows a note in the side panel when it finds it on.
+Settings > Capture > CPU Usage: Normal (default), High or Ultra. Higher settings read and scan more often, so names are found and confirmed sooner, and use more CPU.
 
 ## Lists
 
-- In settings, Players, Orgs and Org-Attribute tabs set who gets a bracket and which colour.
+- In Settings, the Players, Orgs and Org-Attribute tabs set who gets a bracket and which colour.
 - Orgs and Org-Attribute tabs each have a Color Rank: when several rows match a player, the higher-ranked colour wins.
 - Import and Export share lists; a Hosted Config URL lets an org share one list.
 - Config\exclusions.txt holds names IRIS ignores; edit it in Notepad.

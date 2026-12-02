@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Iris.Core.Config;
 using Iris.Core.Overlay;
 
 namespace Iris.Core;
@@ -8,13 +9,32 @@ public interface ITraceSink
 {
     bool Enabled { get; }
 
+    bool Takes(string thread, string ev) => true;
+
     void Write(string line);
 }
 
 public static class TraceSinkExtensions
 {
     public static TraceLine? Line(this ITraceSink? sink, double t, string thread, string ev) =>
-        sink is { Enabled: true } ? TraceLine.Begin(t, thread, ev) : null;
+        sink is { Enabled: true } && sink.Takes(thread, ev) ? TraceLine.Begin(t, thread, ev) : null;
+}
+
+public static class TraceChannels
+{
+    public static bool Takes(TraceMode mode, string thread, string ev) => mode switch
+    {
+        TraceMode.All => true,
+        TraceMode.Reading => thread switch
+        {
+            "rd" or "cch" => true,
+            "scn" => ev != "mining",
+            "idx" => ev is not ("batch" or "mining"),
+            "cap" => ev is "session" or "run_start" or "run_stop" or "rates" or "trace" or "unavailable",
+            _ => false,
+        },
+        _ => false,
+    };
 }
 
 public sealed class TraceLine

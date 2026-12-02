@@ -5,6 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 using Iris.Core;
+using Iris.Core.Config;
 
 namespace Iris.App.Services;
 
@@ -23,6 +24,7 @@ internal sealed class TraceFile : ITraceSink, IDisposable
     private volatile bool _stopping;
     private int _queued;
     private long _dropped;
+    private int _mode;
 
     private StreamWriter? _writer;
     private long _bytes;
@@ -37,6 +39,14 @@ internal sealed class TraceFile : ITraceSink, IDisposable
     public bool IsOpen => _open;
 
     public bool Enabled => _open;
+
+    public TraceMode Mode
+    {
+        get => (TraceMode)Volatile.Read(ref _mode);
+        set => Volatile.Write(ref _mode, (int)value);
+    }
+
+    public bool Takes(string thread, string ev) => TraceChannels.Takes(Mode, thread, ev);
 
     public string? FileName { get; private set; }
 

@@ -140,7 +140,8 @@ public sealed partial class OverlayController : IDisposable
         var nowMs = StopwatchClock.Shared.NowMs;
         if (renderLoop)
             NotePickup(index, snapshot, nowMs);
-        return IndexModel.ModelAt(snapshot, nowMs + refreshPeriodMs, _pipeSettings, _liveSettings, previous, _services.Settings.TrackingLossDisplaySeconds * 1000.0, refreshPeriodMs);
+        return IndexModel.ModelAt(snapshot, nowMs + refreshPeriodMs, _pipeSettings, _liveSettings, previous, _services.Settings.TrackingLossDisplaySeconds * 1000.0, refreshPeriodMs,
+            _services.IsDiagnosticViewOn);
     }
 
     private void TraceModel(OverlayModel model, double refreshPeriodMs)
@@ -158,7 +159,12 @@ public sealed partial class OverlayController : IDisposable
         t.Int("r", _modelNumber).Num("at", at).Num("period", refreshPeriodMs).Int("ver", snapshot.Version).Num("tracked", snapshot.TrackedFrameMs).Num("interval", snapshot.NominalFrameIntervalMs)
             .Str("note", model.Note).Int("panel", model.Panel.Count).Array("brackets");
         foreach (var item in model.Brackets)
+        {
             t.Item().Int("mid", item.MarkerId).Box("b", item.Box);
+            if (item.Underline)
+                t.Bool("ul", true);
+        }
+
         t.EndArray().Array("markers");
         var withheld = IndexModel.WithheldDuplicates(snapshot.Markers, at, _pipeSettings);
         foreach (var marker in snapshot.Markers)
@@ -166,7 +172,7 @@ public sealed partial class OverlayController : IDisposable
             if (marker.Status != PlateStatus.Confirmed)
                 continue;
             var (cx, top) = IndexModel.PositionAt(marker, snapshot, at, _pipeSettings, _liveSettings, refreshPeriodMs);
-            var state = !IndexModel.IsListed(marker) ? "notListed" : marker.MovedUnseen ? "movedUnseen" : !IndexModel.IsDrawable(marker, at, _pipeSettings) ? "stale"
+            var state = !IndexModel.IsListed(marker) ? "notListed" : marker.MovedUnseen ? "movedUnseen" : !IndexModel.ReadBackedOk(marker, at, _pipeSettings) ? "unread" : !IndexModel.IsDrawable(marker, at, _pipeSettings) ? "stale"
                 : (withheld is not null && withheld.Contains(marker.Id)) ? "duplicateName" : "drawnOrOutside";
             t.Item().Int("mid", marker.Id).Str("name", marker.Name).Str("state", state).Num("age", at - marker.LastFoundMs, 1).Int("missed", marker.MissedFrames).Bool("held", !double.IsNaN(marker.MissKnownMs)).Num("lineMs", marker.LineMs)
                 .Num("shiftX", cx - marker.CentreX, 1).Num("shiftY", top - marker.Top, 1).Str("rsi", marker.Identity?.Rsi.ToString());
@@ -250,7 +256,10 @@ public sealed partial class OverlayController : IDisposable
 
     private void OnGameWindowChecked(object? sender, GameWindowSnapshot snapshot)
     {
-        if (_disposed || _imports.IsQuitting)
+        if (_disposed)
+            return;
+        Hotkeys.SetListening(_tracker.GameOrIrisInFront);
+        if (_imports.IsQuitting)
             return;
         if (_notice.ShouldShow(snapshot.State, _services.IsOverlayDisabled, PromptDialog.IsAnyOpen, snapshot.Mode))
             ShowBorderlessNotice(snapshot.Mode);
@@ -366,6 +375,8 @@ public sealed partial class OverlayController : IDisposable
         for (int i = 0; i < model.Panel.Count; i++)
         {
             var entry = model.Panel[i];
+            if (entry.Status is not null)
+                continue;
             var note = notes.PanelText(entry.Handle);
             if (note == entry.Note)
                 continue;

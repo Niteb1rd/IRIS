@@ -12,6 +12,7 @@ public sealed partial class MarkerIndex
     private readonly List<MarkerRecord> _records = new();
     private readonly List<CaptureRequest> _requests = new();
     private readonly List<SessionMemoryEntry> _session = new();
+    private readonly List<EndedMarker> _endedUnlisted = new();
     private readonly List<MarkerRecord> _recentlyEnded = new();
     private readonly Lock _subscriberGate = new();
     private IndexSubscription[] _subscribers = Array.Empty<IndexSubscription>();
@@ -35,8 +36,6 @@ public sealed partial class MarkerIndex
     private int _windowHeight;
     private bool _lateNote;
     private bool _blankNote;
-    private AberrationState _aberration;
-    private bool _aberrationNote;
     private Iris.Core.Mining.MiningState? _mining;
     private double _miningMs = double.NegativeInfinity;
     private PipelineGroup? _miningBy;
@@ -89,6 +88,8 @@ public sealed partial class MarkerIndex
         EndLostDuplicates();
         ExpireRequests(nowMs);
         _recentlyEnded.RemoveAll(m => nowMs - m.LastFoundMs > Math.Max(_settings.PanelStaleMs, _settings.PanelKeepMaxMs));
+        if (_endedUnlisted.Count > 0)
+            _endedUnlisted.RemoveAll(e => nowMs - e.EndedMs > _settings.DiagnosticKeepMs);
         _version++;
         var snapshot = BuildSnapshot();
         var applyMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
@@ -117,6 +118,7 @@ public sealed partial class MarkerIndex
         Requests = _requests.ToArray(),
         SessionMemory = _session.ToArray(),
         RecentlyEnded = _recentlyEnded.ToArray(),
+        EndedUnlisted = _endedUnlisted.Count == 0 ? Array.Empty<EndedMarker>() : _endedUnlisted.ToArray(),
         NewFrameMs = _newFrameMs,
         TrackedFrameMs = _trackedFrameMs,
         PrevTrackedFrameMs = _prevTrackedFrameMs,
@@ -128,13 +130,11 @@ public sealed partial class MarkerIndex
         WindowHeight = _windowHeight,
         LateFrameNote = _lateNote,
         BlankPictureNote = _blankNote,
-        Aberration = _aberration,
-        AberrationNote = _aberrationNote,
         Mining = _mining,
         CarriesTrackedFrame = _measuredInBatch > 0,
     };
 
-    private static bool IsEpochFree(IndexUpdate update) => update is ResetUpdate or NewFrameUpdate or SettingsUpdate or LateNoteUpdate or BlankNoteUpdate or AberrationUpdate;
+    private static bool IsEpochFree(IndexUpdate update) => update is ResetUpdate or NewFrameUpdate or SettingsUpdate or LateNoteUpdate or BlankNoteUpdate;
 
     private IndexTrigger ApplyOne(IndexUpdate update, double nowMs)
     {
@@ -158,9 +158,6 @@ public sealed partial class MarkerIndex
             case PositionUpdate position:
                 ApplyPosition(position, nowMs);
                 return IndexTrigger.None;
-            case TemplateHitUpdate template:
-                ApplyTemplateHit(template, nowMs);
-                return IndexTrigger.None;
             case StatusUpdate status:
                 ApplyStatus(status, nowMs);
                 return IndexTrigger.None;
@@ -175,8 +172,17 @@ public sealed partial class MarkerIndex
             case UnconfirmUpdate unconfirm:
                 ApplyUnconfirm(unconfirm, nowMs);
                 return IndexTrigger.None;
+            case AgreedUpdate agreed:
+                ApplyAgreed(agreed.Id, agreed.FrameMs, nowMs);
+                return IndexTrigger.None;
+            case VoteUpdate vote:
+                ApplyVote(vote.Id, vote.FrameMs, vote.Amount, vote.Kind, nowMs);
+                return IndexTrigger.None;
             case PlateColourUpdate colour:
                 ApplyColour(colour, nowMs);
+                return IndexTrigger.None;
+            case ProgressUpdate progress:
+                ApplyProgress(progress, nowMs);
                 return IndexTrigger.None;
             case EndUpdate end:
                 ApplyEnd(end);
@@ -195,11 +201,6 @@ public sealed partial class MarkerIndex
                 return IndexTrigger.None;
             case BlankNoteUpdate blank:
                 _blankNote = blank.Active;
-                return IndexTrigger.None;
-            case AberrationUpdate aberration:
-                if (_aberration != AberrationState.Off)
-                    _aberration = aberration.State;
-                _aberrationNote = aberration.Note && _aberration == AberrationState.On;
                 return IndexTrigger.None;
             case MiningUpdate mining:
                 ApplyMining(mining, nowMs);
@@ -224,6 +225,7 @@ public sealed partial class MarkerIndex
         _miningBy = null;
         _records.Clear();
         _recentlyEnded.Clear();
+        _endedUnlisted.Clear();
         _requests.Clear();
         _trackedFrameMs = double.NegativeInfinity;
         _prevTrackedFrameMs = double.NaN;
@@ -309,7 +311,7 @@ public sealed partial class MarkerIndex
                 return;
             }
 
-        var record = MarkerRecord.Born(_nextId++, update.Line, update.FrameMs, update.Group) with { BornWithSpeedGroup = update.SpeedGroup };
+        var record = MarkerRecord.Born(_nextId++, update.Line, update.FrameMs, update.Group) with { MovedUnseen = update.Unseen };
         TraceNew(update, record.Id, null);
         _records.Add(record);
         if (update.FirstRequest is { } spec)
@@ -337,12 +339,6 @@ public sealed partial class MarkerIndex
             Reject(update, "Samples", update.Id, update.FrameMs, record.SamplesMs, record.SamplesBy, nowMs);
         else
             record = record.WithSamples(update.FrameMs, update.CentreX, update.Top, update.Group, nameChecked: update.NameChecked);
-        if (lineRejected && record.Recent.Length > 0 && record.Recent[^1].Template)
-        {
-            _records[index] = record;
-            return;
-        }
-
         if (update.FrameMs >= record.LastFoundMs)
         {
             record = record with { MissedFrames = 0, MissKnownMs = double.NaN, MovedUnseen = record.MovedUnseen && lineRejected };
@@ -353,10 +349,6 @@ public sealed partial class MarkerIndex
                 };
         }
 
-        if (update.NameSeen && update.FrameMs > record.NameSeenMs)
-            record = record with { NameSeenMs = update.FrameMs };
-        if (update.FrameMs >= record.HitNameEvidenceMs)
-            record = record with { HitNameEvidence = update.Evidence, HitNameEvidenceMs = update.FrameMs };
         _records[index] = record.WithFound(update.FrameMs);
     }
 
@@ -382,29 +374,8 @@ public sealed partial class MarkerIndex
                 .Num("dist", Distance(record.CentreX, record.Top, update.Line.X + update.Line.Width / 2.0, update.Line.Y), 1).Num("lastFound", record.LastFoundMs).Text());
     }
 
-    private void ApplyTemplateHit(TemplateHitUpdate update, double nowMs)
-    {
-        var index = Find(update.Id);
-        if (index < 0)
-            return;
-        var record = _records[index];
-        if (update.FrameMs < record.LineMs)
-        {
-            Reject(update, "Line", update.Id, update.FrameMs, record.LineMs, record.LineBy, nowMs, Distance(update.CentreX, update.Top, record.CentreX, record.Top));
-            return;
-        }
-
-        var moved = record.WithLine(update.FrameMs, update.CentreX, update.Top, record.Width, record.DistanceWidth, update.Group);
-        if (update.FrameMs >= record.SamplesMs)
-            moved = moved.WithSamples(update.FrameMs, update.CentreX, update.Top, update.Group, template: true);
-        _records[index] = Unseen(moved);
-        if (Trace.Line(nowMs, "idx", "tplmove") is { } t)
-            Trace!.Write(t.Int("mid", update.Id).Num("fms", update.FrameMs).Box("from", record.Line).Box("to", moved.Line)
-                .Num("dist", Distance(record.CentreX, record.Top, update.CentreX, update.Top), 1).Num("lastFound", record.LastFoundMs).Text());
-    }
-
     private MarkerRecord Unseen(MarkerRecord record) =>
-        record with { MovedUnseen = true, MissedFrames = Math.Max(record.MissedFrames, _settings.NameUnverifiedMaxMissed + 1) };
+        record with { MovedUnseen = true, MissedFrames = Math.Max(record.MissedFrames, _settings.MovedUnseenMissedFrames + 1) };
 
     private void ApplyStatus(StatusUpdate update, double nowMs)
     {
@@ -463,18 +434,50 @@ public sealed partial class MarkerIndex
             MarkedConfirmed = true,
             Name = update.Name,
             NameMs = update.FrameMs,
-            NameSeenMs = update.FrameMs,
             NameRel = update.NameRel,
             PlateRel = update.PlateRel,
             OffsetMs = update.FrameMs,
-            NameLine = update.NameLine,
             Post0 = null,
             Post1 = null,
+            AgreedMs = update.FrameMs,
+            VoteSum = 0.0,
+            VoteMs = double.NegativeInfinity,
+            VoteFrameMs = double.NegativeInfinity,
+            VoteFrameAdded = 0.0,
+            VoteHidden = false,
         };
         if (Trace.Line(nowMs, "idx", "confirm") is { } t)
             Trace!.Write(t.Int("mid", update.Id).Str("name", update.Name).Num("fms", update.FrameMs).Box("line", record.Line).Text());
         EndDuplicates(_records[index], update);
+        EndPastPlateLimit(update);
         return IndexTrigger.NameConfirmed;
+    }
+
+    private void EndPastPlateLimit(ConfirmUpdate update)
+    {
+        if (_windowWidth <= 0 || _windowHeight <= 0)
+            return;
+        var confirmed = 0;
+        MarkerRecord? farthest = null;
+        var farthestDistance = double.NegativeInfinity;
+        foreach (var record in _records)
+        {
+            if (record.Status != PlateStatus.Confirmed)
+                continue;
+            confirmed++;
+            var distance = CentreDistance(record.CentreX, record.Top + record.Height / 2.0, _windowWidth, _windowHeight);
+            if (distance > farthestDistance)
+                (farthest, farthestDistance) = (record, distance);
+        }
+
+        if (confirmed > _settings.MaxConfirmedPlates && farthest is not null)
+            ApplyEnd(new EndUpdate(update.Group, update.FrameMs, _epoch, farthest.Id, EndReason.PlateLimit));
+    }
+
+    public static double CentreDistance(double x, double y, int windowWidth, int windowHeight)
+    {
+        double dx = x - windowWidth / 2.0, dy = y - windowHeight / 2.0;
+        return Math.Sqrt(dx * dx + dy * dy);
     }
 
     private void EndDuplicates(MarkerRecord confirmed, ConfirmUpdate update)
@@ -484,7 +487,7 @@ public sealed partial class MarkerIndex
             return;
         List<int>? older = null;
         var greenNear = false;
-        var confirmedGreen = IndexModel.PlateColourOf(confirmed) == PlateColor.Green;
+        var confirmedGreen = confirmed.PlateColour == PlateColor.Green;
         foreach (var other in _records)
         {
             if (other.Id == confirmed.Id || other.Status != PlateStatus.Confirmed || !other.MarkedConfirmed
@@ -495,7 +498,7 @@ public sealed partial class MarkerIndex
             if (Distance(other.CentreX, other.Top, confirmed.CentreX, confirmed.Top) > reach)
                 continue;
             (older ??= new List<int>()).Add(other.Id);
-            greenNear |= IndexModel.PlateColourOf(other) == PlateColor.Green;
+            greenNear |= other.PlateColour == PlateColor.Green;
         }
 
         if (older is null)
@@ -571,11 +574,56 @@ public sealed partial class MarkerIndex
             PlateRel = update.PlateRel,
             OffsetMs = update.FrameMs,
             OffsetBy = update.Group,
-            NameLine = update.NameLine ?? record.NameLine,
         };
         if (Trace.Line(nowMs, "idx", "remeasure") is { } t)
             Trace!.Write(t.Int("mid", update.Id).Num("fms", update.FrameMs).Box("from", record.NameRel ?? default).Box("nameRel", update.NameRel).Box("plateRel", update.PlateRel)
-                .Bool("nameLine", update.NameLine is not null).Text());
+.Text());
+    }
+
+    private void ApplyAgreed(int id, double frameMs, double nowMs)
+    {
+        var index = Find(id);
+        if (index < 0)
+            return;
+        var record = _records[index];
+        if (record.Status != PlateStatus.Confirmed || !record.MarkedConfirmed)
+            return;
+        if (frameMs > record.AgreedMs)
+            _records[index] = record with { AgreedMs = frameMs };
+        if (_settings.FinderVotes)
+            ApplyVote(id, frameMs, -_settings.VoteAgree, "agree", nowMs);
+    }
+
+    private void ApplyVote(int id, double frameMs, double amount, string kind, double nowMs)
+    {
+        var index = Find(id);
+        if (index < 0)
+            return;
+        var record = _records[index];
+        if (record.Status != PlateStatus.Confirmed || !record.MarkedConfirmed)
+            return;
+        var at = Math.Max(frameMs, record.VoteMs);
+        var sum = record.VoteSumAt(at, _settings);
+        var added = record.VoteFrameMs == frameMs ? record.VoteFrameAdded : 0.0;
+        if (amount > 0)
+        {
+            amount = Math.Min(amount, Math.Max(0.0, _settings.VoteCapFrame - added));
+            added += amount;
+        }
+
+        sum = Math.Max(0.0, sum + amount);
+        var hidden = record.VoteHidden;
+        if (!hidden && amount > 0 && sum >= _settings.VoteHide)
+            hidden = true;
+        else if (hidden && amount < 0 && sum < _settings.VoteShow)
+            hidden = false;
+        _records[index] = record with { VoteSum = sum, VoteMs = at, VoteFrameMs = frameMs, VoteFrameAdded = added, VoteHidden = hidden };
+        if (hidden != record.VoteHidden || amount > 0)
+        {
+            if (Trace.Line(nowMs, "idx", "vote") is { } t)
+                Trace!.Write(t.Int("mid", id).Num("fms", frameMs).Str("kind", kind).Num("amount", amount, 3).Num("sum", sum, 3).Bool("hidden", hidden)
+                    .Bool("changed", hidden != record.VoteHidden).Text());
+        }
     }
 
     private void ApplyUnconfirm(UnconfirmUpdate update, double nowMs)
@@ -599,17 +647,23 @@ public sealed partial class MarkerIndex
             StatusBy = update.Group,
             OffsetBy = null,
             MarkedConfirmed = false,
+            AgreedMs = double.NegativeInfinity,
+            VoteSum = 0.0,
+            VoteMs = double.NegativeInfinity,
+            VoteFrameMs = double.NegativeInfinity,
+            VoteFrameAdded = 0.0,
+            VoteHidden = false,
             Name = null,
             NameMs = double.NegativeInfinity,
             NameRel = null,
             PlateRel = null,
             OffsetMs = double.NegativeInfinity,
-            NameLine = null,
             Identity = null,
             IdentityMs = update.FrameMs,
             IdentityBy = update.Group,
             Post0 = null,
             Post1 = null,
+            Progress = null,
         };
     }
 
@@ -628,12 +682,33 @@ public sealed partial class MarkerIndex
         _records[index] = record with { PlateColour = update.Colour, PlateColourMs = update.FrameMs, PlateColourBy = update.Group };
     }
 
+    private void ApplyProgress(ProgressUpdate update, double nowMs)
+    {
+        var index = Find(update.Id);
+        if (index < 0)
+            return;
+        var record = _records[index];
+        if (update.FrameMs < record.ProgressMs)
+        {
+            Reject(update, "Progress", update.Id, update.FrameMs, record.ProgressMs, record.ProgressBy, nowMs);
+            return;
+        }
+
+        _records[index] = record with { Progress = update.Progress, ProgressMs = update.FrameMs, ProgressBy = update.Group };
+    }
+
     private void ApplyEnd(EndUpdate update)
     {
         var index = Find(update.Id);
         if (index < 0)
             return;
         var record = _records[index];
+        if (update.UnconfirmedOnly && record.Status == PlateStatus.Confirmed && record.StatusMs >= update.FrameMs)
+        {
+            Reject(update, "Status", update.Id, update.FrameMs, record.StatusMs, record.StatusBy, _traceNowMs);
+            return;
+        }
+
         _records.RemoveAt(index);
         _requests.RemoveAll(r => r.MarkerId == update.Id);
         if (Trace.Line(_traceNowMs, "idx", "end") is { } t)
@@ -644,11 +719,13 @@ public sealed partial class MarkerIndex
             _recentlyEnded.RemoveAll(m => string.Equals(m.Identity!.Handle, record.Identity!.Handle, StringComparison.OrdinalIgnoreCase));
             _recentlyEnded.Add(record);
         }
+        else
+            _endedUnlisted.Add(new EndedMarker(record, update.Reason, _traceNowMs));
         if (!record.MarkedConfirmed || record.Name is not { } name)
             return;
         var size = record.PlateRel ?? record.Line;
         _session.RemoveAll(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
-        _session.Add(new SessionMemoryEntry(name, size.Width, size.Height, update.FrameMs, update.Reason, record.Height, record.NameLine?.Fingerprint, record.Identity));
+        _session.Add(new SessionMemoryEntry(name, size.Width, size.Height, update.FrameMs, update.Reason, record.Height, record.Identity));
         while (_session.Count > _settings.MaxSessionMemory)
             _session.RemoveAt(0);
     }

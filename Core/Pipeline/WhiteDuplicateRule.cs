@@ -6,8 +6,9 @@ public sealed class WhiteDuplicateRule
 {
     private sealed class Sighting
     {
-        public readonly Dictionary<long, string> Names = new();
+        public readonly Dictionary<long, (string Name, double FrameMs)> Names = new();
         public PixelRect Box;
+        public double BoxFrameMs;
     }
 
     private readonly Dictionary<int, Sighting> _plates = new();
@@ -25,15 +26,16 @@ public sealed class WhiteDuplicateRule
 
     public void Clear() => _plates.Clear();
 
-    public int? Note(int plateId, string name, long tick, bool white, PixelRect box)
+    public int? Note(int plateId, string name, long tick, double frameMs, bool white, PixelRect box)
     {
         if (!white)
             return null;
 
         if (!_plates.TryGetValue(plateId, out var mine))
             _plates[plateId] = mine = new Sighting();
-        mine.Names[tick] = name;
+        mine.Names[tick] = (name, frameMs);
         mine.Box = box;
+        mine.BoxFrameMs = frameMs;
         foreach (var stale in mine.Names.Keys.Where(k => k <= tick - _window).ToList())
             mine.Names.Remove(stale);
 
@@ -43,8 +45,9 @@ public sealed class WhiteDuplicateRule
                 continue;
             var shared = false;
             for (var n = tick - _window + 1; n <= tick && !shared; n++)
-                shared = other.Names.TryGetValue(n, out var otherName) && otherName == name && mine.Names.TryGetValue(n, out var myName) && myName == name;
-            if (!shared || Overlaps(other.Box, box))
+                shared = other.Names.TryGetValue(n, out var theirs) && mine.Names.TryGetValue(n, out var ours) && theirs.Name == name && ours.Name == name
+                    && theirs.FrameMs == ours.FrameMs;
+            if (!shared || other.BoxFrameMs != frameMs || Overlaps(other.Box, box))
                 continue;
             return otherId;
         }

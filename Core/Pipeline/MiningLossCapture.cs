@@ -161,7 +161,7 @@ public sealed class MiningLossCapture : IDisposable
         var sidecar = line.EndArray().Text();
         _good = null;
         _after.Clear();
-        Emit!(new LossGroup(LossKind.Mining, unsure, digits, 0, shots, sidecar));
+        Emit!(new LossGroup(unsure, digits, shots, sidecar));
     }
 
     private static string DigitText(SignalRead read)

@@ -14,7 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Detection\letters-model.bin" LogicalName="Iris.Core.Detection.Letters.letters-model.bin" />
+    <EmbeddedResource Include="Detection\finder-R9f.bin" LogicalName="Iris.Core.Detection.finder-R9f.bin" />
+    <EmbeddedResource Include="Detection\finder-R9f-calib.json" LogicalName="Iris.Core.Detection.finder-R9f-calib.json" />
+    <EmbeddedResource Include="Detection\reader-B2-x1.bin" LogicalName="Iris.Core.Detection.reader-B2-x1.bin" />
+    <EmbeddedResource Include="Detection\reader-B2-x1-calib.json" LogicalName="Iris.Core.Detection.reader-B2-x1-calib.json" />
     <EmbeddedResource Include="..\App\Assets\settings.txt" LogicalName="Iris.Core.Config.settings.txt" />
     <EmbeddedResource Include="..\App\Assets\mining.txt" LogicalName="Iris.Core.Mining.mining.txt" />
   </ItemGroup>

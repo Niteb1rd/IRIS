@@ -138,7 +138,7 @@ public sealed class MiningWorker : IDisposable
         var source = Improve(ref read, region, frame);
         var ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
         _stats?.AddMiningRead(ms);
-        if (KeepCrop is not null && read.State != SignalState.None && read.Text != _keptText)
+        if (KeepCrop is not null && read.State is not (SignalState.None or SignalState.Disqualified) && read.Text != _keptText)
         {
             _keptText = read.Text;
             KeepCrop(region.Image, region.Region, frame.WindowWidth, frame.WindowHeight, read);

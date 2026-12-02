@@ -2,7 +2,7 @@ namespace Iris.Core.Pipeline;
 
 public sealed class BlankPictureWatch
 {
-    public const string NoteText = "IRIS: Video captured from Star Citizen is black. No OCR possible.";
+    public const string NoteText = "IRIS: Video captured from Star Citizen is black. Names cannot be read.";
 
     private double _lastCheckMs = double.NegativeInfinity;
     private double _blackSinceMs = double.NaN;

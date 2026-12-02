@@ -93,6 +93,13 @@ public static class PanelLayout
         tops[0] = entriesTop;
         for (var i = 0; i < entries.Count; i++)
         {
+            if (entries[i].Status is { } status)
+            {
+                orgLines[i] = new[] { status };
+                tops[i + 1] = tops[i] + EntryHeight(1, lineHeight, paddingY) + gap;
+                continue;
+            }
+
             orgLines[i] = PanelText.Lines(entries[i].Orgs, settings.PanelOrgDisplay, settings.PanelMainOrgOnly, perLine);
             if (entries[i].Note is { Length: > 0 } entryNote)
                 orgLines[i] = orgLines[i].Append(PanelText.NotesLine(entryNote, perLine)).ToList();

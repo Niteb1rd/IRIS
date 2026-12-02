@@ -543,6 +543,22 @@
                                 <ComboBoxItem Content="Ultra" />
                             </ComboBox>
                         </Grid>
+                        <Grid x:Name="DeveloperTraceRow" Margin="0,0,0,6" Visibility="Collapsed">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="250" />
+                                <ColumnDefinition Width="258" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Developer Trace" VerticalAlignment="Center" />
+                            <ComboBox x:Name="DeveloperTraceCombo" Grid.Column="1" Margin="0,3" SelectionChanged="OnSettingChanged"
+                                      ToolTip="Which lines the trace file in Logs holds. Reading only leaves out tracking, capture and render lines (about a tenth of the size). Off closes the file at once; a new file starts the next time detection starts.">
+                                <ComboBoxItem Content="Everything" />
+                                <ComboBoxItem Content="Reading only" />
+                                <ComboBoxItem Content="Off" />
+                            </ComboBox>
+                        </Grid>
+                        <CheckBox x:Name="DiagnosticViewCheck" Content="Diagnostic View (detections in progress)" Margin="0,0,0,8" Visibility="Collapsed"
+                                  Checked="OnSettingChanged" Unchecked="OnSettingChanged"
+                                  ToolTip="A grey underline under every tracked marker without a bracket, and in the right panel what each unconfirmed marker reads (? = unsure letter) and what is happening to it." />
 
                         <TextBlock Text="Tracking Boundary" FontWeight="SemiBold" Margin="0,16,0,4" />
                         <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Iris.Hint}" Margin="0,0,0,6"

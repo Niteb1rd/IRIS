@@ -46,6 +46,30 @@ public sealed record LiveSettings
 
     public const int WorkerMaxWaitMs = 20;
 
+    public const int FinderPlacePasses = 8;
+
+    public const double FinderPlaceWidthPx = 16.0;
+
+    public const double FinderPlaceHeightPx = 8.0;
+
+    public const int FinderStillPasses = 6;
+
+    public const double FinderBirthScoreMin = 0.5;
+
+    public const double FinderBirthScoreBand = 0.1;
+
+    public const int BirthCropsMax = 32;
+
+    public const int ScanShrinkMarkers = 12;
+
+    public const int ScanShrinkPlates = 5;
+
+    public const double ScanShrinkTickMs = 100.0;
+
+    public const double ScanShrinkHoldMs = 5000.0;
+
+    public const double ScanShrinkAreaShare = 0.5;
+
     public const int CaptureUnavailablePauseMs = 50;
 
     public const int WorkerErrorPauseMs = 50;
@@ -57,12 +81,6 @@ public sealed record LiveSettings
     public const double BlankCheckEveryMs = 1000.0;
 
     public const double BlankNoteAfterMs = 3000.0;
-
-    public const int AberrationOnCrops = 12, AberrationOnShifted = 8;
-
-    public const int AberrationOffCrops = 40, AberrationOffUnshifted = 30;
-
-    public const double AberrationNoteMs = 30000.0;
 
     public const long FirstFrameTimeoutMs = 5000;
 

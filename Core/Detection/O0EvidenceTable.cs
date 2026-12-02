@@ -1,6 +1,8 @@
 
 namespace Iris.Core.Detection;
 
+public readonly record struct O0Glyph(int Index, double ProbabilityO);
+
 public sealed class O0EvidenceTable
 {
     private readonly Dictionary<string, double[]> _totals = new(StringComparer.Ordinal);

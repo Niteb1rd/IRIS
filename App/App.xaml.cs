@@ -48,6 +48,13 @@ public partial class App : Application
             return;
         }
 
+        if (!CpuRequirement.IsMet)
+        {
+            PromptDialog.Tell(CpuRequirement.Message, owner: null, userJustActed: true, okText: "Close");
+            Shutdown(1);
+            return;
+        }
+
         _mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
         {

@@ -53,12 +53,6 @@ public sealed partial class LiveDetectionService
 
                 if (!running)
                 {
-                    if (!EnsureReader(now))
-                    {
-                        _wake.Wait((int)Math.Clamp(_readerRetryAtMs - now, 50.0, 500.0));
-                        continue;
-                    }
-
                     StartRun(gate, now);
                     running = true;
                     released = false;
@@ -89,7 +83,7 @@ public sealed partial class LiveDetectionService
                 if (_stats is { } stats && stats.IsDue(after, _live.SummaryEveryMs))
                 {
                     Log(TakeSummary(stats, after));
-                    LogLostRefusals();
+                    LogMemory();
                     LogRenderSummary();
                 }
             }
@@ -107,35 +101,6 @@ public sealed partial class LiveDetectionService
             _source?.Dispose();
             _pollWait.Dispose();
             _source = null;
-        }
-    }
-
-    private bool EnsureReader(double now)
-    {
-        if (_reader is not null)
-            return true;
-        if (now < _readerRetryAtMs)
-            return false;
-        try
-        {
-            _reader = new NameplateReader(LetterModel.LoadEmbedded());
-            _readerFailures = 0;
-            _lastReaderProblem = null;
-            return true;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            var retryMs = LiveSettings.EngineRetryBackoffMs[Math.Min(_readerFailures, LiveSettings.EngineRetryBackoffMs.Count - 1)];
-            _readerFailures++;
-            var problem = ex.GetType().Name + ": " + ex.Message;
-            if (problem != _lastReaderProblem)
-            {
-                _lastReaderProblem = problem;
-                Log("Live detection could not load the letter model (" + problem + "); trying again in " + retryMs / 1000 + " s, then less often while it keeps failing");
-            }
-
-            _readerRetryAtMs = now + retryMs;
-            return false;
         }
     }
 
@@ -181,7 +146,7 @@ public sealed partial class LiveDetectionService
         if (_stats is { } stats)
         {
             Log(TakeSummary(stats, now));
-            LogLostRefusals();
+            LogMemory();
             LogRenderSummary();
         }
         _environment = null;
@@ -209,6 +174,7 @@ public sealed partial class LiveDetectionService
             return LiveSettings.TooSmallPauseMs;
         }
 
+        NoteTraceMode();
         NoteCpuUsage();
         var source = EnsureSource();
         if (source is WgcFrameSource wgc)
@@ -338,7 +304,25 @@ public sealed partial class LiveDetectionService
         var rates = PipelineRates.Of(Rated(usage));
         return line.Str("cpuUsage", AppSettingsToml.CpuUsageText(usage))
             .Num("scanHz", rates.ScanHz).Num("plateHz", rates.PlateHz).Num("confirmedReadHz", rates.ConfirmedReadHz).Num("disputedReadHz", rates.DisputedReadHz)
-            .Num("stoppedHz", rates.StoppedTrackHz).Int("lostSearchEveryFrames", rates.LostSearchEveryFrames).Num("confirmSpanMs", rates.ConfirmSpanMs);
+            .Num("stoppedHz", rates.StoppedTrackHz).Num("confirmSpanMs", rates.ConfirmSpanMs)
+            .Num("unnamedReadHz", rates.UnnamedReadHz).Int("finderBirthsPerPass", rates.FinderBirthsPerPass);
+    }
+
+    private void NoteTraceMode()
+    {
+        if (_trace is null)
+            return;
+        var mode = _services.Settings.DeveloperTrace;
+        if (mode == _trace.Mode)
+            return;
+        if (_trace.IsOpen)
+        {
+            _trace.Write(TraceLine.Begin(_clock.NowMs, "cap", "trace").Str("mode", AppSettingsToml.TraceModeText(mode)).Text());
+            if (mode == TraceMode.Off)
+                _trace.Close();
+        }
+
+        _trace.Mode = mode;
     }
 
     private void NoteCpuUsage()
@@ -359,20 +343,22 @@ public sealed partial class LiveDetectionService
     {
         if (_trace is null)
             return;
-        if (!_trace.IsOpen)
+        NoteTraceMode();
+        if (!_trace.IsOpen && _trace.Mode != TraceMode.Off)
         {
             var header = RatesLine(TraceLine.Begin(_clock.NowMs, "cap", "session"), _services.Settings.CpuUsage)
                 .Str("wall", DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz", CultureInfo.InvariantCulture))
                 .Str("version", AppVersion.Text)
                 .Box("window", bounds)
                 .Str("capture", AppSettingsToml.CaptureMethodText(_services.Settings.CaptureMethod))
+                .Str("trace", AppSettingsToml.TraceModeText(_trace.Mode))
                 .Num("lostAfterMs", _pipe.LostAfterMs).Num("maxLookAheadMs", _pipe.MaxLookAheadMs).Num("missCost", _pipe.MissCost)
                 .Text();
             _trace.Open(DateTime.Now, header);
         }
 
         if (Trace("cap", "run_start") is { } line)
-            Emit(RatesLine(line.Box("window", bounds), _services.Settings.CpuUsage).Str("capture", AppSettingsToml.CaptureMethodText(_services.Settings.CaptureMethod)).Str("wall", DateTimeOffset.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)));
+            Emit(RatesLine(line.Box("window", bounds), _services.Settings.CpuUsage).Str("capture", AppSettingsToml.CaptureMethodText(_services.Settings.CaptureMethod)).Str("trace", AppSettingsToml.TraceModeText(_trace.Mode)).Str("wall", DateTimeOffset.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)));
     }
 
     private void CheckBlankPicture(CapturedFrame frame)

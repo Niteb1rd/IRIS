@@ -41,12 +41,12 @@ public sealed partial class LiveDetectionService
         });
     }
 
-    private void KeepTrackingCrop(Mat image, string name)
+    private void KeepVerifiedReadCrop(Mat image, string name)
     {
-        if (++_trackingCropsKept > _pipe.TrackCropsPerRun)
+        if (++_verifiedCropsKept > _pipe.VerifiedCropsPerRun)
             return;
         var copy = image.Clone();
-        var folder = Path.Combine(_services.Paths.LogsFolder, "tracking");
+        var folder = Path.Combine(_services.Paths.LogsFolder, "reads", "verified");
         var file = string.Create(CultureInfo.InvariantCulture, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{name}.png");
         ThreadPool.QueueUserWorkItem(_ =>
         {
@@ -121,20 +121,19 @@ public sealed partial class LiveDetectionService
 
     private void KeepLossGroup(LossGroup group)
     {
-        var slot = (group.Kind == LossKind.Mining ? 2 : 0) + (group.Unsure ? 1 : 0);
+        var slot = group.Unsure ? 1 : 0;
         var written = Interlocked.Increment(ref _lossGroupsKept[slot]) <= _pipe.LossGroupsPerFolder;
-        _stats?.AddLossGroup(group.Kind, group.Unsure, written);
+        _stats?.AddLossGroup(group.Unsure, written);
         if (!written)
         {
             group.Dispose();
             return;
         }
 
-        var folder = Path.Combine(_services.Paths.LogsFolder, "loss", group.Kind == LossKind.Mining ? "mining" : "names");
+        var folder = Path.Combine(_services.Paths.LogsFolder, "loss", "mining");
         if (group.Unsure)
             folder = Path.Combine(folder, "unsure");
-        var mid = group.MarkerId > 0 ? string.Create(CultureInfo.InvariantCulture, $"_{group.MarkerId}") : string.Empty;
-        var stem = string.Create(CultureInfo.InvariantCulture, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{LossGroup.FileSafe(group.Label)}{mid}");
+        var stem = string.Create(CultureInfo.InvariantCulture, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{LossGroup.FileSafe(group.Label)}");
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try

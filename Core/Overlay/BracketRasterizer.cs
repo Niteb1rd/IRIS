@@ -10,6 +10,9 @@ public sealed class BracketRasterizer
     public const float GlowAlpha = 0.45f;
     public const float GlowPeak = 0.64f;
 
+    public const double UnderlineWidthPx = 2.0;
+    public const double UnderlineGapPx = 3.0;
+
     private const int CurveSteps = 4;
     private static readonly (float R, float G, float B) DarkColor = (0x0A, 0x0A, 0x0F);
 
@@ -31,6 +34,18 @@ public sealed class BracketRasterizer
         foreach (var item in brackets)
         {
             var box = item.Box;
+            if (item.Underline)
+            {
+                var y = (float)(box.Bottom + UnderlineGapPx * scale - originY);
+                _left.Count = 0;
+                _left.Add((float)(box.X - originX), y, (float)(box.Right - originX), y);
+                var (ur, ug, ub) = OverlayPalette.Rgb(item.Color);
+                var half = (float)(UnderlineWidthPx * scale / 2);
+                Stroke(pixels, stride, width, height, _left, half + (float)scale, 0f, 0f, DarkColor.R, DarkColor.G, DarkColor.B, DarkAlpha);
+                Stroke(pixels, stride, width, height, _left, half, 0f, 0f, ur, ug, ub, Opacity);
+                continue;
+            }
+
             var m = BracketMetrics.For(box, screenHeight);
             BuildShape(_left, item.Kind, m.LeftX(box) - originX, m.Top - originY, m.Width, m.Height, scale, inward: 1);
             BuildShape(_right, item.Kind, m.RightX(box) + m.Width - originX, m.Top - originY, m.Width, m.Height, scale, inward: -1);

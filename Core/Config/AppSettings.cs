@@ -79,6 +79,8 @@ public sealed record AppSettings
 
     public CpuUsage CpuUsage { get; init; }
 
+    public TraceMode DeveloperTrace { get; init; }
+
     public const int TrackingLossSecondsMin = 5;
     public const int TrackingLossSecondsMax = 30;
     public const int TrackingLossSecondsStep = 5;
@@ -96,6 +98,8 @@ public sealed record AppSettings
     public bool HideCaptureBorder { get; init; }
 
     public bool CaptureCopyQueue { get; init; }
+
+    public bool DiagnosticView { get; init; }
 
     public bool MiningDisabled { get; init; }
 
@@ -161,6 +165,15 @@ public enum OrgDisplay
     FullName,
 
     Sid,
+}
+
+public enum TraceMode
+{
+    All,
+
+    Reading,
+
+    Off,
 }
 
 public enum CpuUsage

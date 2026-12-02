@@ -46,6 +46,8 @@ public sealed class GameWindowTracker : IDisposable
 
     public GameWindowSnapshot Current { get; private set; } = GameWindowSnapshot.None;
 
+    public bool GameOrIrisInFront { get; private set; }
+
     public event EventHandler<GameWindowSnapshot>? Changed;
 
     public event EventHandler<GameWindowSnapshot>? Checked;
@@ -90,14 +92,36 @@ public sealed class GameWindowTracker : IDisposable
             snapshot = GameWindowSnapshot.None;
         }
 
-        var previous = Current;
-        if (snapshot != previous)
+        UpdateInFront();
+        try
         {
-            Current = snapshot;
-            Changed?.Invoke(this, snapshot);
+            var previous = Current;
+            if (snapshot != previous)
+            {
+                Current = snapshot;
+                Changed?.Invoke(this, snapshot);
+            }
         }
+        finally
+        {
+            Checked?.Invoke(this, Current);
+        }
+    }
 
-        Checked?.Invoke(this, Current);
+    private void UpdateInFront()
+    {
+        try
+        {
+            var foreground = NativeMethods.GetForegroundWindow();
+            if (foreground == IntPtr.Zero)
+                return;
+            GameOrIrisInFront = NativeMethods.GetWindowThreadProcessId(foreground, out var processId) != 0 && processId != 0
+                && (processId == (uint)Environment.ProcessId || IsGameProcess(processId));
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or Win32Exception)
+        {
+            GameOrIrisInFront = false;
+        }
     }
 
     private GameWindowSnapshot Evaluate(bool readModeOnce = false)

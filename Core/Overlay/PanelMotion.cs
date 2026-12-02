@@ -92,12 +92,12 @@ public sealed class PanelEntryMotion
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
         {
-            present.Add(entry.Handle);
-            _leaving.RemoveAll(l => string.Equals(l.Entry.Handle, entry.Handle, StringComparison.OrdinalIgnoreCase));
-            if (!_shown.TryGetValue(entry.Handle, out var known))
-                _shown[entry.Handle] = new Shown(appearAt, entry.Color, long.MinValue);
+            present.Add(entry.Key);
+            _leaving.RemoveAll(l => string.Equals(l.Entry.Key, entry.Key, StringComparison.OrdinalIgnoreCase));
+            if (!_shown.TryGetValue(entry.Key, out var known))
+                _shown[entry.Key] = new Shown(appearAt, entry.Color, long.MinValue);
             else if (known.Color != entry.Color)
-                _shown[entry.Handle] = known with { Color = entry.Color, ColourChangedMs = _settled ? long.MinValue : nowMs };
+                _shown[entry.Key] = known with { Color = entry.Color, ColourChangedMs = _settled ? long.MinValue : nowMs };
         }
 
         if (!_settled)
@@ -105,7 +105,7 @@ public sealed class PanelEntryMotion
             for (var i = 0; i < _laidOut.Count; i++)
             {
                 var old = _laidOut[i];
-                if (!present.Contains(old.Handle) && _leaving.All(l => !string.Equals(l.Entry.Handle, old.Handle, StringComparison.OrdinalIgnoreCase)))
+                if (!present.Contains(old.Key) && _leaving.All(l => !string.Equals(l.Entry.Key, old.Key, StringComparison.OrdinalIgnoreCase)))
                     _leaving.Add(new Leaving(old, i, nowMs));
             }
         }
@@ -124,7 +124,7 @@ public sealed class PanelEntryMotion
                 return new EntryLook(1 - Math.Clamp((nowMs - gone.SinceMs) / PanelMotion.EntryLeaveMs, 0, 1), 0, 0);
         }
 
-        if (!_shown.TryGetValue(entry.Handle, out var shown))
+        if (!_shown.TryGetValue(entry.Key, out var shown))
             return EntryLook.Still;
         var appear = (nowMs - shown.SinceMs) / PanelMotion.EntryAppearMs;
         var opacity = appear >= 1 ? 1 : PanelMotion.Flicker(appear);

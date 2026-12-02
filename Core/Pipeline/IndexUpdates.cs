@@ -23,6 +23,14 @@ public enum EndReason
     Duplicate,
 
     LostDuplicate,
+
+    PlateLimit,
+
+    BirthRead,
+
+    TakenBack,
+
+    NewbornMissed,
 }
 
 [Flags]
@@ -73,7 +81,7 @@ public static class CaptureRule
     }
 }
 
-public sealed record SessionMemoryEntry(string Name, double Width, double Height, double EndedMs, EndReason Reason, double LineHeight = 0.0, int[]? Fingerprint = null, MarkerIdentity? Identity = null);
+public sealed record SessionMemoryEntry(string Name, double Width, double Height, double EndedMs, EndReason Reason, double LineHeight = 0.0, MarkerIdentity? Identity = null);
 
 public abstract record IndexUpdate(PipelineGroup Group, double FrameMs, int Epoch)
 {
@@ -110,31 +118,35 @@ public static class UpdateTiming
     }
 }
 
-public sealed record NewMarkerUpdate(PipelineGroup Group, double FrameMs, int Epoch, PixelRect Line, RequestSpec? FirstRequest, bool SpeedGroup = false) : IndexUpdate(Group, FrameMs, Epoch);
+public sealed record NewMarkerUpdate(PipelineGroup Group, double FrameMs, int Epoch, PixelRect Line, RequestSpec? FirstRequest, bool SpeedGroup = false, bool Unseen = false) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record TrackingHitUpdate(
     PipelineGroup Group, double FrameMs, int Epoch, int Id, double CentreX, double Top, double Width, double DistanceWidth = double.NaN, double PredictionErrorPx = double.NaN,
-    bool NameSeen = false, bool NameChecked = true, NameEvidence Evidence = NameEvidence.None)
+    bool NameChecked = true)
     : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record PositionUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, PixelRect Line, double DistanceWidth = double.NaN) : IndexUpdate(Group, FrameMs, Epoch);
 
-public sealed record TemplateHitUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, double CentreX, double Top) : IndexUpdate(Group, FrameMs, Epoch);
-
 public sealed record StatusUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, PlateStatus Status) : IndexUpdate(Group, FrameMs, Epoch);
 
-public sealed record ConfirmUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, string Name, PixelRect NameRel, PixelRect PlateRel, NameLineInfo? NameLine = null) : IndexUpdate(Group, FrameMs, Epoch);
+public sealed record ConfirmUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, string Name, PixelRect NameRel, PixelRect PlateRel) : IndexUpdate(Group, FrameMs, Epoch);
 
-public sealed record RemeasureUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, string Name, PixelRect NameRel, PixelRect PlateRel, NameLineInfo? NameLine = null)
+public sealed record RemeasureUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, string Name, PixelRect NameRel, PixelRect PlateRel)
     : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record UnconfirmUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id) : IndexUpdate(Group, FrameMs, Epoch);
+
+public sealed record AgreedUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id) : IndexUpdate(Group, FrameMs, Epoch);
+
+public sealed record VoteUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, double Amount, string Kind) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record IdentityUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, MarkerIdentity? Identity) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record PlateColourUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, PlateColor? Colour) : IndexUpdate(Group, FrameMs, Epoch);
 
-public sealed record EndUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, EndReason Reason) : IndexUpdate(Group, FrameMs, Epoch);
+public sealed record ProgressUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, ReadProgress Progress) : IndexUpdate(Group, FrameMs, Epoch);
+
+public sealed record EndUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, EndReason Reason, bool UnconfirmedOnly = false) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record RequestUpdate(PipelineGroup Group, double FrameMs, int Epoch, int MarkerId, RequestSpec Spec) : IndexUpdate(Group, FrameMs, Epoch);
 
@@ -147,8 +159,6 @@ public sealed record SettingsUpdate(PipelineGroup Group, double FrameMs, int Epo
 public sealed record LateNoteUpdate(PipelineGroup Group, double FrameMs, int Epoch, bool Active) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record BlankNoteUpdate(PipelineGroup Group, double FrameMs, int Epoch, bool Active) : IndexUpdate(Group, FrameMs, Epoch);
-
-public sealed record AberrationUpdate(PipelineGroup Group, double FrameMs, int Epoch, AberrationState State, bool Note) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record MiningUpdate(PipelineGroup Group, double FrameMs, int Epoch, Iris.Core.Mining.MiningState? State) : IndexUpdate(Group, FrameMs, Epoch);
 

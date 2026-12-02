@@ -13,7 +13,10 @@ public static class IndexModel
     }
 
     public static bool IsDrawable(MarkerRecord marker, double nowMs, PipelineSettings settings) =>
-        !marker.MovedUnseen && nowMs - marker.LastFoundMs <= settings.BracketKeepMs;
+        !marker.MovedUnseen && nowMs - marker.LastFoundMs <= settings.BracketKeepMs && ReadBackedOk(marker, nowMs, settings);
+
+    public static bool ReadBackedOk(MarkerRecord marker, double nowMs, PipelineSettings settings) =>
+        (!settings.ReadBacked || marker.Status != PlateStatus.Confirmed || nowMs - marker.AgreedMs <= settings.ReadBackedMs) && !marker.VoteHidden;
 
     public static double VelocityWindowMs(IndexSnapshot snapshot, PipelineSettings settings) =>
         Math.Max(settings.VelocityWindowMinMs, settings.VelocityWindowFrames * snapshot.NominalFrameIntervalMs);
@@ -38,11 +41,11 @@ public static class IndexModel
                 if (!CountsAsDuplicate(other, nowMs, pipe) || !string.Equals(other.Name, marker.Name, StringComparison.OrdinalIgnoreCase))
                     continue;
                 shared |= j != i;
-                if (PlateColourOf(other) == PlateColor.Green)
+                if (other.PlateColour == PlateColor.Green)
                     greens++;
             }
 
-            if (shared && (greens != 1 || PlateColourOf(marker) != PlateColor.Green))
+            if (shared && (greens != 1 || marker.PlateColour != PlateColor.Green))
                 (withheld ??= new HashSet<int>()).Add(marker.Id);
         }
 
@@ -50,9 +53,8 @@ public static class IndexModel
     }
 
     public static bool CountsAsDuplicate(MarkerRecord marker, double nowMs, PipelineSettings pipe) =>
-        marker.Status == PlateStatus.Confirmed && marker.Name is not null && nowMs - marker.LastFoundMs < pipe.LostDuplicateEndMs;
-
-    public static PlateColor? PlateColourOf(MarkerRecord marker) => marker.NameLine?.Colour ?? marker.PlateColour;
+        marker.Status == PlateStatus.Confirmed && marker.Name is not null && nowMs - marker.LastFoundMs < pipe.LostDuplicateEndMs
+        && ReadBackedOk(marker, nowMs, pipe);
 
     public static (double CentreX, double Top) PositionAt(MarkerRecord marker, IndexSnapshot snapshot, double nowMs, PipelineSettings pipe, LiveSettings live, double leadMs = 0.0)
     {
@@ -71,20 +73,21 @@ public static class IndexModel
         return (marker.CentreX + vx * dt * scale, marker.Top + vy * dt * scale);
     }
 
-    public static OverlayModel ModelAt(IndexSnapshot snapshot, double nowMs, PipelineSettings pipe, LiveSettings live, OverlayModel? previous = null, double? panelKeepMs = null, double leadMs = 0.0)
+    public static OverlayModel ModelAt(IndexSnapshot snapshot, double nowMs, PipelineSettings pipe, LiveSettings live, OverlayModel? previous = null, double? panelKeepMs = null, double leadMs = 0.0,
+        bool diagnostic = false)
     {
         var keepMs = panelKeepMs ?? pipe.PanelStaleMs;
         var note = snapshot.BlankPictureNote ? BlankPictureWatch.NoteText
             : snapshot.LateFrameNote ? LateFrameWindow.NoteText
-            : snapshot.AberrationNote ? AberrationWatch.NoteText
             : null;
         var mining = MiningItem(snapshot);
-        if (snapshot.Markers.Count == 0 && snapshot.RecentlyEnded.Count == 0)
+        if (snapshot.Markers.Count == 0 && snapshot.RecentlyEnded.Count == 0 && (!diagnostic || snapshot.EndedUnlisted.Count == 0))
             return NoteOnly(note, mining, previous);
 
         var items = new List<BracketItem>();
         var listed = new List<MarkerRecord>();
         var withheld = WithheldDuplicates(snapshot.Markers, nowMs, pipe);
+        var bracketed = diagnostic ? new HashSet<int>() : null;
         foreach (var marker in snapshot.Markers)
         {
             if (!IsListed(marker) || nowMs - marker.LastFoundMs > keepMs)
@@ -99,6 +102,7 @@ public static class IndexModel
                 continue;
             var identity = marker.Identity!;
             items.Add(new BracketItem(box, identity.Kind, identity.Color, marker.Id));
+            bracketed?.Add(marker.Id);
         }
 
         foreach (var ended in snapshot.RecentlyEnded)
@@ -107,10 +111,19 @@ public static class IndexModel
                 listed.Add(ended);
         }
 
-        if (listed.Count == 0)
+        IReadOnlyList<PanelEntry> inProgress = Array.Empty<PanelEntry>();
+        if (bracketed is not null)
+        {
+            DiagnosticView.AddUnderlines(items, snapshot, nowMs, pipe, bracketed);
+            inProgress = DiagnosticView.Entries(snapshot, nowMs, pipe);
+        }
+
+        if (listed.Count == 0 && items.Count == 0 && inProgress.Count == 0)
             return NoteOnly(note, mining, previous);
 
-        var panel = Panel(listed);
+        var panel = listed.Count == 0 ? inProgress : Panel(listed);
+        if (listed.Count > 0 && inProgress.Count > 0)
+            panel = panel.Concat(inProgress).ToList();
         if (previous is not null && previous.Panel.SequenceEqual(panel))
             panel = previous.Panel;
         if (previous is not null && ReferenceEquals(previous.Panel, panel) && previous.Note == note && Equals(previous.Mining, mining) && previous.Brackets.SequenceEqual(items))

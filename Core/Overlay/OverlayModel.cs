@@ -5,9 +5,12 @@ namespace Iris.Core.Overlay;
 
 public sealed record DetectedPlayer(string Handle, PixelRect Box);
 
-public sealed record BracketItem(PixelRect Box, MatchKind Kind, OverlayColor Color, int MarkerId = 0);
+public sealed record BracketItem(PixelRect Box, MatchKind Kind, OverlayColor Color, int MarkerId = 0, bool Underline = false);
 
-public sealed record PanelEntry(string Handle, MatchKind Kind, OverlayColor Color, PanelOrgs Orgs, string? Note = null);
+public sealed record PanelEntry(string Handle, MatchKind Kind, OverlayColor Color, PanelOrgs Orgs, string? Note = null, string? Status = null, int MarkerId = 0)
+{
+    public string Key => Status is null ? Handle : "#" + MarkerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+}
 
 public sealed record MiningLabelItem(string Text, PixelRect Signal, double DigitHeight, Bgr TextColour, Bgr BackColour);
 
