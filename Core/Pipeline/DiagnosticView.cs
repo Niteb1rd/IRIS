@@ -125,6 +125,7 @@ public static class DiagnosticView
         EndReason.BirthRead => "no plate, distance line or name row at its birth read",
         EndReason.TakenBack => "a lost plate with its name taken back here",
         EndReason.NewbornMissed => "not found by its first tracking step",
+        EndReason.NameTrackingOff => "Name Tracking turned off",
         _ => reason.ToString(),
     };
 }

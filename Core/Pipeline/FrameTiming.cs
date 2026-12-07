@@ -4,21 +4,11 @@ public sealed class TrackingSchedule
 {
     private double _nextAllowed = double.NaN;
 
-    public double NextAllowedMs => _nextAllowed;
-
     public void Reset() => _nextAllowed = double.NaN;
 
-    public static double PeriodMs(int capFps) => capFps <= 0 ? 0.0 : 1000.0 / capFps;
-
-    public bool Offer(double frameMs, int capFps)
+    public bool Offer(double frameMs, double capHz)
     {
-        if (capFps <= 0)
-        {
-            _nextAllowed = double.NaN;
-            return true;
-        }
-
-        var period = PeriodMs(capFps);
+        var period = 1000.0 / capHz;
         if (double.IsNaN(_nextAllowed))
         {
             _nextAllowed = frameMs + period;

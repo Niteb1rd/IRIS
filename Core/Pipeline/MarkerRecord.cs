@@ -79,6 +79,8 @@ public sealed record MarkerRecord(int Id, double BornMs)
 
     public double OffsetMs { get; init; } = double.NegativeInfinity;
 
+    public double ConfirmedMs { get; init; } = double.NegativeInfinity;
+
     public PlateColor? PlateColour { get; init; }
 
     public double PlateColourMs { get; init; } = double.NegativeInfinity;
@@ -130,8 +132,6 @@ public sealed record MarkerRecord(int Id, double BornMs)
 
     public double SamplesMs => Hist1?.Ms ?? double.NegativeInfinity;
 
-    public bool HasTrackingFix => Post1 is not null;
-
     public double? TrackingIntervalMs => Post0 is { } a && Post1 is { } b ? b.Ms - a.Ms : null;
 
     public (double VxPerMs, double VyPerMs) Speed(double windowMs = 0.0, double maxPxPerMs = double.PositiveInfinity)
@@ -147,7 +147,7 @@ public sealed record MarkerRecord(int Id, double BornMs)
                 newest = Math.Max(newest, sample.Ms);
             windowMs = Math.Max(windowMs, newest - previous.Ms + WindowSlackMs);
         }
-        return Limit(Fit(Recent, windowMs, OffsetMs), maxPxPerMs);
+        return Limit(Fit(Recent, windowMs, ConfirmedMs), maxPxPerMs);
     }
 
     public (double Vx, double Vy) TrackingVelocity(double windowMs = 0.0, double maxPxPerMs = double.PositiveInfinity) =>
@@ -187,7 +187,7 @@ public sealed record MarkerRecord(int Id, double BornMs)
         Array.Copy(Recent, Recent.Length + 1 - recent.Length, recent, 0, recent.Length - 1);
         recent[^1] = sample;
         var record = this with { Hist0 = Hist1, Hist1 = sample, Recent = recent, SamplesBy = by ?? SamplesBy };
-        return MarkedConfirmed && nameChecked && ms >= OffsetMs ? record with { Post0 = Post1, Post1 = sample } : record;
+        return MarkedConfirmed && nameChecked && ms >= ConfirmedMs ? record with { Post0 = Post1, Post1 = sample } : record;
     }
 
     public MarkerRecord WithFound(double ms) => ms > LastFoundMs ? this with { LastFoundMs = ms } : this;

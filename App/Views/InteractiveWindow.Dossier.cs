@@ -45,7 +45,7 @@ public sealed partial class InteractiveWindow
 
     private const double IdentityWidthPx = 360;
 
-    private DossierPlacement DossierPx() => DossierText.PlaceFor(_host.Settings, _bounds.Width, _bounds.Height);
+    private DossierPlacement DossierPx() => DossierText.PlaceFor(_opened, _bounds.Width, _bounds.Height);
 
     public void ShowDossier(DossierView view)
     {
@@ -53,6 +53,11 @@ public sealed partial class InteractiveWindow
         if (place.IsEmpty)
             return;
         bool samePlayer = _view is not null && string.Equals(_view.Handle, view.Handle, StringComparison.OrdinalIgnoreCase);
+        if (!samePlayer && _page != IoPage.Dossier)
+            ShowPage(IoPage.Dossier);
+        var search = _searchHost?.Child as TextBox;
+        var searchFocused = search is { IsKeyboardFocusWithin: true };
+        var searchCaret = search?.CaretIndex ?? 0;
         if (!samePlayer)
             FlushNotes();
         var keptText = samePlayer && _notesBox is not null ? _notesBox.Text : view.NoteText;
@@ -69,15 +74,7 @@ public sealed partial class InteractiveWindow
         var look = Look;
         var dossier = new DockPanel { LastChildFill = true };
 
-        var pillHeight = font * PillLines / Scale;
-        var title = Text("DOSSIER", font * DossierTitleScale);
-        title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        title.LineHeight = HeaderTextHeight(font);
-        title.VerticalAlignment = VerticalAlignment.Center;
-        var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        titles.Children.Add(title);
-        var close = GlassParts.CloseButton(pillHeight * 0.72, "Close the dossier", () => _host.CloseDossier());
-        var header = GlassParts.Pill(titles, close, pillHeight, look, AccentColour);
+        var header = DossierHeader(font, closeable: true);
         header.Margin = new Thickness(0, 0, 0, gap);
         DockPanel.SetDock(header, Dock.Top);
         dossier.Children.Add(header);
@@ -113,7 +110,7 @@ public sealed partial class InteractiveWindow
         DockPanel.SetDock(body, Dock.Top);
         dossier.Children.Add(body);
 
-        dossier.Children.Add(MakeNotesBox(keptText, font));
+        dossier.Children.Add(MakeNotesBox(keptText, font, readOnly: false));
         var framed = GlassParts.Framed(dossier, look, AccentColour);
         framed.Width = place.Width / Scale;
         framed.Height = (place.Bottom - place.Top) / Scale;
@@ -121,8 +118,14 @@ public sealed partial class InteractiveWindow
         Canvas.SetTop(framed, DossierHostTop(place.Top / Scale));
         _dossierHost.Children.Add(framed);
         _dossier = framed;
+        framed.Visibility = _page == IoPage.Dossier ? Visibility.Visible : Visibility.Collapsed;
         AnimateDossier(framed, samePlayer);
         RepaintRows();
+        if (searchFocused && search is not null && ReferenceEquals(_searchHost?.Child, search))
+        {
+            search.Focus();
+            search.CaretIndex = Math.Min(searchCaret, search.Text.Length);
+        }
         _notesDirty = wasDirty;
         if (_notesBox is not null)
         {
@@ -139,17 +142,99 @@ public sealed partial class InteractiveWindow
             _host.RefreshDossier();
     }
 
-    public void CloseDossierView()
+    public void CloseDossierView(bool closing = false)
     {
         FlushNotes();
-        if (_dossier is not null)
-            _dossierHost.Children.Remove(_dossier);
-        _dossier = null;
         _view = null;
         _notesBox = null;
         _notesDirty = false;
+        if (closing)
+            return;
+        ShowBlankDossier();
         RepaintRows();
     }
+
+    private Border DossierHeader(double font, bool closeable)
+    {
+        var pillHeight = font * PillLines / Scale;
+        var title = Text("DOSSIER", font * DossierTitleScale);
+        title.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        title.LineHeight = HeaderTextHeight(font);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        var titles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        titles.Children.Add(title);
+        if (_searchHost is not null)
+        {
+            (_searchHost.Parent as Panel)?.Children.Remove(_searchHost);
+            titles.Children.Add(_searchHost);
+        }
+        var close = closeable ? GlassParts.CloseButton(pillHeight * 0.72, "Close the dossier", () => _host.CloseDossier()) : null;
+        return GlassParts.Pill(titles, close, pillHeight, Look, AccentColour);
+    }
+
+    private void ShowBlankDossier()
+    {
+        var place = DossierPx();
+        if (place.IsEmpty)
+            return;
+        if (_dossier is not null)
+            _dossierHost.Children.Remove(_dossier);
+        var font = FontPx;
+        var gap = font * 0.8 / Scale;
+        var dossier = new DockPanel { LastChildFill = true };
+        var header = DossierHeader(font, closeable: false);
+        header.Margin = new Thickness(0, 0, 0, gap);
+        DockPanel.SetDock(header, Dock.Top);
+        dossier.Children.Add(header);
+
+        var pad = PanelLook.FramePadPx * PanelLook.Scale(_bounds.Height);
+        var identityPx = Math.Min(IdentityWidthPx * PanelLook.Scale(_bounds.Height), (place.Width - 2 * pad) * 0.4);
+        var body = new Grid { Margin = new Thickness(0, 0, 0, gap) };
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(identityPx / Scale) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(gap) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var rows = new StackPanel();
+        rows.Children.Add(GlassParts.SubHeading("Identity", Text(string.Empty, font * 0.85), Look, AccentBrush));
+        foreach (var label in new[] { "Handle", "Moniker", "UEE Citizen #", "Classification", "Enlist Date", "Record Age", "Last Seen by IRIS" })
+        {
+            var cell = new StackPanel { Margin = new Thickness(0, font * 0.55 / Scale, 0, 0) };
+            cell.Children.Add(Text(label, font * 0.85, GlassParts.SecondaryBrush, regular: true));
+            cell.Children.Add(Text(BlankValue, font * 1.05, GlassParts.SecondaryBrush));
+            rows.Children.Add(cell);
+        }
+        var identity = new Border
+        {
+            Background = GlassParts.BoxBrush,
+            CornerRadius = new CornerRadius(font * 0.8 / Scale),
+            Padding = new Thickness(font * 0.9 / Scale),
+            Child = rows,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        body.Children.Add(identity);
+        var orgs = new Border
+        {
+            Background = GlassParts.BoxBrush,
+            CornerRadius = new CornerRadius(font * 0.8 / Scale),
+            Padding = new Thickness(font * 0.9 / Scale),
+            Child = GlassParts.SubHeading("Organizations", Text(string.Empty, font * 0.85), Look, AccentBrush),
+        };
+        Grid.SetColumn(orgs, 2);
+        body.Children.Add(orgs);
+        DockPanel.SetDock(body, Dock.Top);
+        dossier.Children.Add(body);
+        dossier.Children.Add(MakeNotesBox(string.Empty, font, readOnly: true));
+
+        var framed = GlassParts.Framed(dossier, Look, AccentColour);
+        framed.Width = place.Width / Scale;
+        framed.Height = (place.Bottom - place.Top) / Scale;
+        Canvas.SetLeft(framed, DossierHostLeft(place.Left / Scale));
+        Canvas.SetTop(framed, DossierHostTop(place.Top / Scale));
+        framed.Visibility = _page == IoPage.Dossier ? Visibility.Visible : Visibility.Collapsed;
+        _dossierHost.Children.Add(framed);
+        _dossier = framed;
+    }
+
+    private const string BlankValue = "\u2014";
 
     public void FlushNotes()
     {
@@ -163,7 +248,7 @@ public sealed partial class InteractiveWindow
 
     private Border MakeNameBox(DossierView view, double font)
     {
-        var format = _host.Settings.DateFormat;
+        var format = _opened.DateFormat;
         var waiting = view.Loading ? "loading..." : DossierText.NotKnown;
         var rows = new StackPanel();
         rows.Children.Add(GlassParts.SubHeading("Identity", Text(string.Empty, font * 0.85), Look, AccentBrush));
@@ -267,7 +352,7 @@ public sealed partial class InteractiveWindow
         return grid;
     }
 
-    private Border MakeNotesBox(string text, double font)
+    private Border MakeNotesBox(string text, double font, bool readOnly)
     {
         var padding = font * 0.7 / Scale;
         var panel = new DockPanel { LastChildFill = true };
@@ -299,6 +384,8 @@ public sealed partial class InteractiveWindow
             FontFamily = OverlayFonts.Regular.FontFamily,
             FontWeight = FontWeights.Normal,
             FontSize = Math.Max(1, font / Scale),
+            IsReadOnly = readOnly,
+            Focusable = !readOnly,
         };
         void Count() => count.Text = $"{CountText(box.Text.Length)} / {CountText(DossierNotes.MaxNoteChars)}";
         Count();
@@ -309,6 +396,17 @@ public sealed partial class InteractiveWindow
         };
         box.LostKeyboardFocus += (_, _) => FlushNotes();
         panel.Children.Add(new Border { Background = GlassParts.PillBrush, CornerRadius = new CornerRadius(font * 0.6 / Scale), Child = box });
+        if (readOnly)
+        {
+            return new Border
+            {
+                Background = GlassParts.BoxBrush,
+                CornerRadius = new CornerRadius(font * 0.8 / Scale),
+                Padding = new Thickness(padding, padding, padding, padding),
+                Child = panel,
+            };
+        }
+
         _notesBox = box;
 
         if (!_notesTimer.IsEnabled)
@@ -352,6 +450,22 @@ public sealed partial class InteractiveWindow
         return box;
     }
 
+
+    private void BuildSearch()
+    {
+        var font = FontPx;
+        _searchHost = new Border
+        {
+            Background = GlassParts.SearchPillBrush,
+            CornerRadius = new CornerRadius(font * 1.1 / Scale),
+            Width = font * SearchWidthLines / Scale,
+            Margin = new Thickness(font * 1.2 / Scale, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ShowSearchButton();
+    }
+
+    private const double SearchWidthLines = 18;
 
     private void ShowSearchButton()
     {

@@ -31,6 +31,7 @@ public sealed partial class LiveDetectionService
 
     private void IssueFrame(double frameMs, double arrivedAt, int width, int height)
     {
+        ClearBlankNoteWithoutNames();
         var source = _source!;
         if (!source.CanTakeFrame)
         {

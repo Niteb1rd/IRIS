@@ -50,6 +50,10 @@ public sealed class DataPaths
 
     public string MiningFile => Path.Combine(ConfigFolder, MiningFileName);
 
+    public string SoundsFile => Path.Combine(ConfigFolder, SoundConfigToml.FileName);
+
+    public string SoundsFolder => Path.Combine(ConfigFolder, SoundConfigToml.FolderName);
+
     public string DossierNotesFile => Path.Combine(ConfigFolder, DossierNotes.FileName);
 
     public string CacheFile => Path.Combine(DataFolder, CacheFileName);

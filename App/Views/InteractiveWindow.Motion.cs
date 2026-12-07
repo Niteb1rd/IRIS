@@ -38,7 +38,7 @@ public sealed partial class InteractiveWindow
 
     private static Duration Ms(double ms) => new(TimeSpan.FromMilliseconds(ms));
 
-    private double PlayPanelShift() => (PanelLayout.FrameLeft(_host.Settings, _bounds.Width) - PanelPx().Left) / Scale;
+    private double PlayPanelShift() => (PanelLayout.FrameLeft(_opened, _bounds.Width) - PanelPx().Left) / Scale;
 
     private void PrepareOpen()
     {
@@ -52,8 +52,10 @@ public sealed partial class InteractiveWindow
         }
         if (_listHeader is not null)
             _listHeader.Opacity = 0;
-        if (_searchHost is not null)
-            _searchHost.Opacity = 0;
+        if (_railFrame is not null)
+            _railFrame.Opacity = 0;
+        if (_dossier is not null)
+            _dossier.Opacity = 0;
         if (_listRows is not null)
         {
             foreach (UIElement row in _listRows.Children)
@@ -72,8 +74,10 @@ public sealed partial class InteractiveWindow
 
         if (_listHeader is not null)
             FadeRise(_listHeader, PanelMotion.BodyFadeStartMs, PanelMotion.BodyFadeEndMs - PanelMotion.BodyFadeStartMs, 0);
-        if (_searchHost is not null)
-            FadeRise(_searchHost, PanelMotion.BodyFadeStartMs, PanelMotion.BodyFadeEndMs - PanelMotion.BodyFadeStartMs, 0);
+        if (_railFrame is not null)
+            FadeRise(_railFrame, PanelMotion.BodyFadeStartMs, PanelMotion.BodyFadeEndMs - PanelMotion.BodyFadeStartMs, 0);
+        if (_dossier is not null && _view is null)
+            FadeRise(_dossier, PanelMotion.BodyFadeStartMs, PanelMotion.BodyFadeEndMs - PanelMotion.BodyFadeStartMs, 0);
 
         if (_listRows is not null)
         {

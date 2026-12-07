@@ -8,8 +8,6 @@ public sealed class O0EvidenceTable
     private readonly Dictionary<string, double[]> _totals = new(StringComparer.Ordinal);
     private readonly Queue<string> _order = new();
 
-    public int KeyCount => _totals.Count;
-
     public static double Llr(double probabilityO)
     {
         if (double.IsNaN(probabilityO))

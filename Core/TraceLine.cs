@@ -22,6 +22,8 @@ public static class TraceSinkExtensions
 
 public static class TraceChannels
 {
+    private static bool IsRunFrame(string ev) => ev is "session" or "run_start" or "run_stop" or "rates" or "trace" or "unavailable";
+
     public static bool Takes(TraceMode mode, string thread, string ev) => mode switch
     {
         TraceMode.All => true,
@@ -30,7 +32,14 @@ public static class TraceChannels
             "rd" or "cch" => true,
             "scn" => ev != "mining",
             "idx" => ev is not ("batch" or "mining"),
-            "cap" => ev is "session" or "run_start" or "run_stop" or "rates" or "trace" or "unavailable",
+            "cap" => IsRunFrame(ev),
+            _ => false,
+        },
+        TraceMode.Mining => thread switch
+        {
+            "mng" => true,
+            "scn" or "idx" => ev == "mining",
+            "cap" => IsRunFrame(ev),
             _ => false,
         },
         _ => false,

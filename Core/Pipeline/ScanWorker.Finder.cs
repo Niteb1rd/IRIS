@@ -25,8 +25,6 @@ public sealed partial class ScanWorker
 
     private readonly List<BirthCrop> _birthOut = new();
 
-    public bool UsesFinder => Finder is not null && !_finderBroken;
-
     private void ScanByFinder(IndexSnapshot snapshot, CapturedFrame frame, FrameRegion scan, PipelineEnvironment env, long tag, bool shrunk, List<IndexUpdate> updates)
     {
         if (Finder is not { } finder || _finderBroken)
@@ -90,7 +88,7 @@ public sealed partial class ScanWorker
         double left = geometry.Capture.X + region.RegionLeft * geometry.Capture.Width, right = geometry.Capture.X + region.RegionRight * geometry.Capture.Width;
         double top = geometry.Capture.Y + region.RegionTop * geometry.Capture.Height, bottom = geometry.Capture.Y + region.RegionBottom * geometry.Capture.Height;
         var traced = Trace.Line(nowMs, "scn", "scan");
-        traced?.Int("seq", frame.Sequence).Num("fms", frameMs).Int("tick", tag).Str("by", "finder").Str("finder", finder.Name).Str("arith", finder.Arithmetic).Bool("shrunk", shrunk)
+        traced?.Int("seq", frame.Sequence).Num("fms", frameMs).Int("tick", tag).Str("finder", finder.Name).Str("arith", finder.Arithmetic).Bool("shrunk", shrunk)
             .Box("area", new PixelRect(originX + area.X, originY + area.Y, area.Width, area.Height)).Num("ms", ms, 1).Int("cands", found.Count).Array("new");
         for (var i = 0; i < found.Count; i++)
         {

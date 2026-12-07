@@ -32,15 +32,27 @@ public static class AppSettingsToml
     {
         "format_version", "cache_ttl_days", "session_log_enabled", "hosted_config_url", "hosted_config_last_hash",
         "hosted_config_auto_check", "hosted_config_last_check",
-        "panel_width_percent", "panel_text_size", "panel_right_gap_percent", "panel_vertical_gap_percent",
+        "text_size_percent", "info_panel_left_percent", "info_panel_top_percent", "info_panel_width_percent", "info_panel_height_percent",
+        "io_list_width_percent", "io_top_percent", "io_bottom_percent",
         "boundary_top", "boundary_bottom", "boundary_left", "boundary_right",
+        "mining_boundary_top_px", "mining_boundary_bottom_px", "mining_boundary_width_px",
+        "name_tracking_disabled", "name_brackets_disabled", "info_panel_disabled",
         "cpu_usage", "developer_trace", "diagnostic_view", "tracking_loss_display_seconds", "capture_method", "overlay_visible_in_capture", "hide_capture_border", "capture_copy_queue", "check_for_updates",
         "settings_window_scale", "settings_dark_mode", "overlay_disabled", "hotkey_toggle_overlay",
         "hotkey_timed_overlay", "timed_overlay_seconds", "mining_disabled", "mining_label_zoom_percent", "panel_org_display", "panel_main_org_only", "import_mode",
         "hotkey_interactive_overlay", "dossier_width_percent", "date_format", "ui_accent_color", "sound_volume_percent", "ui_curve_percent",
     };
 
-    private static readonly string[] RetiredKeys = { "interactive_exit_key", "panel_enabled", "hotkey_toggle_panel", "interactive_overlay_drawing", OldTopGapKey, "nameplate_tracking_fps" };
+    private static readonly string[] RetiredKeys =
+    {
+        "interactive_exit_key", "panel_enabled", "hotkey_toggle_panel", "interactive_overlay_drawing", OldTopGapKey, "nameplate_tracking_fps", "mining_pixel_reader",
+        OldTextSizeKey, OldPanelWidthKey, OldRightGapKey, OldVerticalGapKey,
+    };
+
+    private const string OldTextSizeKey = "panel_text_size";
+    private const string OldPanelWidthKey = "panel_width_percent";
+    private const string OldRightGapKey = "panel_right_gap_percent";
+    private const string OldVerticalGapKey = "panel_vertical_gap_percent";
 
     private const string OldTopGapKey = "panel_top_gap_percent";
 
@@ -60,13 +72,19 @@ public static class AppSettingsToml
         sb.AppendLine($"import_mode = {SocialConfigToml.Quote(ImportModeText(settings.ImportMode))}");
         if (settings.HostedConfigLastCheck is { } lastCheck)
             sb.AppendLine($"hosted_config_last_check = {SocialConfigToml.Quote(lastCheck.UtcDateTime.ToString(TimestampFormat, CultureInfo.InvariantCulture))}");
-        var (dossierWidth, panelWidth) = FitBeside(
+        var (dossierWidth, listWidth) = FitBeside(
             Math.Clamp(settings.DossierWidthPercent, AppSettings.DossierWidthPercentMin, AppSettings.DossierWidthPercentMax),
-            Math.Clamp(settings.PanelWidthPercent, AppSettings.PanelWidthPercentMin, AppSettings.PanelWidthPercentMax), new List<string>());
-        sb.AppendLine($"panel_width_percent = {panelWidth}");
-        sb.AppendLine($"panel_text_size = {Math.Clamp(settings.PanelTextSize, AppSettings.PanelTextSizeMin, AppSettings.PanelTextSizeMax)}");
-        sb.AppendLine($"panel_right_gap_percent = {Math.Clamp(settings.PanelRightGapPercent, AppSettings.PanelRightGapPercentMin, AppSettings.PanelRightGapPercentMax)}");
-        sb.AppendLine($"panel_vertical_gap_percent = {Math.Clamp(settings.PanelVerticalGapPercent, AppSettings.PanelVerticalGapPercentMin, AppSettings.PanelVerticalGapPercentMax)}");
+            Math.Clamp(settings.IoListWidthPercent, AppSettings.IoListWidthPercentMin, AppSettings.IoListWidthPercentMax), new List<string>());
+        var info = FitInfoPanel(settings.InfoPanelLeftPercent, settings.InfoPanelTopPercent, settings.InfoPanelWidthPercent, settings.InfoPanelHeightPercent);
+        var mining = FitMiningBoundary(settings.MiningBoundaryTopPx, settings.MiningBoundaryBottomPx, settings.MiningBoundaryWidthPx);
+        sb.AppendLine($"text_size_percent = {SnapTextSize(settings.TextSizePercent)}");
+        sb.AppendLine($"info_panel_left_percent = {info.Left}");
+        sb.AppendLine($"info_panel_top_percent = {info.Top}");
+        sb.AppendLine($"info_panel_width_percent = {info.Width}");
+        sb.AppendLine($"info_panel_height_percent = {info.Height}");
+        sb.AppendLine($"io_list_width_percent = {listWidth}");
+        sb.AppendLine($"io_top_percent = {Math.Clamp(settings.IoTopPercent, AppSettings.IoTopPercentMin, AppSettings.IoTopPercentMax)}");
+        sb.AppendLine($"io_bottom_percent = {Math.Clamp(settings.IoBottomPercent, AppSettings.IoBottomPercentMin, AppSettings.IoBottomPercentMax)}");
         sb.AppendLine($"panel_org_display = {SocialConfigToml.Quote(OrgDisplayText(settings.PanelOrgDisplay))}");
         sb.AppendLine($"panel_main_org_only = {Bool(settings.PanelMainOrgOnly)}");
         sb.AppendLine($"dossier_width_percent = {dossierWidth}");
@@ -81,6 +99,9 @@ public static class AppSettingsToml
         sb.AppendLine($"boundary_bottom = {ClampBoundary(settings.BoundaryBottom)}");
         sb.AppendLine($"boundary_left = {ClampBoundary(settings.BoundaryLeft)}");
         sb.AppendLine($"boundary_right = {ClampBoundary(settings.BoundaryRight)}");
+        sb.AppendLine($"mining_boundary_top_px = {mining.Top}");
+        sb.AppendLine($"mining_boundary_bottom_px = {mining.Bottom}");
+        sb.AppendLine($"mining_boundary_width_px = {mining.Width}");
         sb.AppendLine($"tracking_loss_display_seconds = {SnapLossSeconds(settings.TrackingLossDisplaySeconds)}");
         sb.AppendLine($"capture_method = {SocialConfigToml.Quote(CaptureMethodText(settings.CaptureMethod))}");
         sb.AppendLine($"overlay_visible_in_capture = {Bool(settings.OverlayVisibleInCapture)}");
@@ -94,6 +115,9 @@ public static class AppSettingsToml
         sb.AppendLine($"hotkey_timed_overlay = {SocialConfigToml.Quote(HotkeyText.Normalize(settings.HotkeyTimedOverlay))}");
         sb.AppendLine($"hotkey_interactive_overlay = {SocialConfigToml.Quote(HotkeyText.Normalize(settings.HotkeyInteractiveOverlay))}");
         sb.AppendLine($"timed_overlay_seconds = {Math.Clamp(settings.TimedOverlaySeconds, AppSettings.TimedOverlaySecondsMin, AppSettings.TimedOverlaySecondsMax)}");
+        sb.AppendLine($"name_tracking_disabled = {Bool(settings.NameTrackingDisabled)}");
+        sb.AppendLine($"name_brackets_disabled = {Bool(settings.NameBracketsDisabled)}");
+        sb.AppendLine($"info_panel_disabled = {Bool(settings.InfoPanelDisabled)}");
         sb.AppendLine($"mining_disabled = {Bool(settings.MiningDisabled)}");
         sb.AppendLine($"mining_label_zoom_percent = {SnapZoom(settings.MiningLabelZoomPercent)}");
         return sb.ToString();
@@ -122,6 +146,7 @@ public static class AppSettingsToml
     public static string TraceModeText(TraceMode mode) => mode switch
     {
         TraceMode.Reading => "reading",
+        TraceMode.Mining => "mining",
         TraceMode.Off => "off",
         _ => "all",
     };
@@ -288,27 +313,53 @@ public static class AppSettingsToml
             }
         }
 
-        var oldPanel = IsOldWidth(root, "panel_width_percent", OldPanelWidthMin, OldPanelWidthMax, AppSettings.PanelWidthPercentMin, AppSettings.PanelWidthPercentMax);
+        var oldPanel = IsOldWidth(root, OldPanelWidthKey, OldPanelWidthMin, OldPanelWidthMax, AppSettings.IoListWidthPercentMin, AppSettings.IoListWidthPercentMax);
         var oldDossier = IsOldWidth(root, "dossier_width_percent", OldDossierWidthMin, OldDossierWidthMax, AppSettings.DossierWidthPercentMin, AppSettings.DossierWidthPercentMax);
         var oldWidths = oldPanel || oldDossier;
-        var panelWidth = ReadInt(root, "panel_width_percent", defaults.PanelWidthPercent,
-            AppSettings.PanelWidthPercentMin, AppSettings.PanelWidthPercentMax, oldPanel ? new List<string>() : warnings);
+        var panelWidth = ReadInt(root, OldPanelWidthKey, defaults.IoListWidthPercent,
+            AppSettings.IoListWidthPercentMin, AppSettings.IoListWidthPercentMax, oldPanel ? new List<string>() : warnings);
+        var listWidth = root.ContainsKey("io_list_width_percent")
+            ? ReadInt(root, "io_list_width_percent", defaults.IoListWidthPercent, AppSettings.IoListWidthPercentMin, AppSettings.IoListWidthPercentMax, warnings)
+            : panelWidth;
         var dossierWidth = oldDossier
             ? defaults.DossierWidthPercent
             : ReadInt(root, "dossier_width_percent", defaults.DossierWidthPercent, AppSettings.DossierWidthPercentMin, AppSettings.DossierWidthPercentMax, warnings);
-        var panelText = ReadInt(root, "panel_text_size", defaults.PanelTextSize,
-            AppSettings.PanelTextSizeMin, AppSettings.PanelTextSizeMax, warnings);
-        var panelRightGap = ReadInt(root, "panel_right_gap_percent", defaults.PanelRightGapPercent,
-            AppSettings.PanelRightGapPercentMin, AppSettings.PanelRightGapPercentMax, warnings);
-        var verticalGapKey = !root.ContainsKey("panel_vertical_gap_percent") && root.ContainsKey(OldTopGapKey) ? OldTopGapKey : "panel_vertical_gap_percent";
-        var panelVerticalGap = ReadInt(root, verticalGapKey, defaults.PanelVerticalGapPercent,
-            AppSettings.PanelVerticalGapPercentMin, AppSettings.PanelVerticalGapPercentMax, warnings);
-        (dossierWidth, panelWidth) = FitBeside(dossierWidth, panelWidth, oldWidths ? new List<string>() : warnings);
+        (dossierWidth, listWidth) = FitBeside(dossierWidth, listWidth, oldWidths && !root.ContainsKey("io_list_width_percent") ? new List<string>() : warnings);
+
+        var textSize = root.ContainsKey("text_size_percent") || !root.TryGetValue(OldTextSizeKey, out var oldTextRaw) || oldTextRaw is not long
+            ? SnapTextSize(ReadInt(root, "text_size_percent", defaults.TextSizePercent, AppSettings.TextSizePercentMin, AppSettings.TextSizePercentMax, warnings))
+            : TextSizeFromPixels(ReadInt(root, OldTextSizeKey, OldTextSizeMax, OldTextSizeMin, OldTextSizeMax, warnings));
+
+        var verticalGapKey = !root.ContainsKey(OldVerticalGapKey) && root.ContainsKey(OldTopGapKey) ? OldTopGapKey : OldVerticalGapKey;
+        var oldVerticalGap = ReadInt(root, verticalGapKey, defaults.InfoPanelTopPercent, OldGapMin, OldGapMax, warnings);
+        var oldRightGap = ReadInt(root, OldRightGapKey, 100 - defaults.InfoPanelLeftPercent - defaults.InfoPanelWidthPercent, OldGapMin, OldGapMax, warnings);
+        var oldPanelKeys = root.ContainsKey(OldPanelWidthKey) || root.ContainsKey(OldRightGapKey) || root.ContainsKey(verticalGapKey);
+
+        var newInfoKeys = InfoPanelKeys.Any(root.ContainsKey);
+        var info = newInfoKeys || !oldPanelKeys
+            ? (Left: ReadInt(root, "info_panel_left_percent", defaults.InfoPanelLeftPercent, AppSettings.InfoPanelLeftPercentMin, 100 - AppSettings.InfoPanelWidthPercentMin, warnings),
+               Top: ReadInt(root, "info_panel_top_percent", defaults.InfoPanelTopPercent, 0, 100 - AppSettings.InfoPanelHeightPercentMin, warnings),
+               Width: ReadInt(root, "info_panel_width_percent", defaults.InfoPanelWidthPercent, AppSettings.InfoPanelWidthPercentMin, AppSettings.InfoPanelWidthPercentMax, warnings),
+               Height: ReadInt(root, "info_panel_height_percent", defaults.InfoPanelHeightPercent, AppSettings.InfoPanelHeightPercentMin, 100, warnings))
+            : (Left: 100 - oldRightGap - panelWidth, Top: oldVerticalGap, Width: panelWidth, Height: 100 - 2 * oldVerticalGap);
+        info = FitInfoPanel(info.Left, info.Top, info.Width, info.Height);
+
+        var newIoKeys = root.ContainsKey("io_top_percent") || root.ContainsKey("io_bottom_percent");
+        var ioTop = newIoKeys || !oldPanelKeys
+            ? ReadInt(root, "io_top_percent", defaults.IoTopPercent, AppSettings.IoTopPercentMin, AppSettings.IoTopPercentMax, warnings)
+            : Math.Clamp(oldVerticalGap, AppSettings.IoTopPercentMin, AppSettings.IoTopPercentMax);
+        var ioBottom = newIoKeys || !oldPanelKeys
+            ? ReadInt(root, "io_bottom_percent", defaults.IoBottomPercent, AppSettings.IoBottomPercentMin, AppSettings.IoBottomPercentMax, warnings)
+            : Math.Clamp(oldVerticalGap, AppSettings.IoBottomPercentMin, AppSettings.IoBottomPercentMax);
 
         var boundaryTop = ReadInt(root, "boundary_top", defaults.BoundaryTop, AppSettings.BoundaryPercentMin, AppSettings.BoundaryPercentMax, warnings);
         var boundaryBottom = ReadInt(root, "boundary_bottom", defaults.BoundaryBottom, AppSettings.BoundaryPercentMin, AppSettings.BoundaryPercentMax, warnings);
         var boundaryLeft = ReadInt(root, "boundary_left", defaults.BoundaryLeft, AppSettings.BoundaryPercentMin, AppSettings.BoundaryPercentMax, warnings);
         var boundaryRight = ReadInt(root, "boundary_right", defaults.BoundaryRight, AppSettings.BoundaryPercentMin, AppSettings.BoundaryPercentMax, warnings);
+        var mining = FitMiningBoundary(
+            ReadInt(root, "mining_boundary_top_px", defaults.MiningBoundaryTopPx, 0, AppSettings.MiningBoundaryPxMax - AppSettings.MiningBoundaryHeightPxMin, warnings),
+            ReadInt(root, "mining_boundary_bottom_px", defaults.MiningBoundaryBottomPx, AppSettings.MiningBoundaryHeightPxMin, AppSettings.MiningBoundaryPxMax, warnings),
+            ReadInt(root, "mining_boundary_width_px", defaults.MiningBoundaryWidthPx, AppSettings.MiningBoundaryWidthPxMin, AppSettings.MiningBoundaryWidthPxMax, warnings));
 
         var cpuUsage = ReadCpuUsage(root, defaults.CpuUsage, warnings);
         var developerTrace = ReadTraceMode(root, defaults.DeveloperTrace, warnings);
@@ -329,6 +380,9 @@ public static class AppSettingsToml
         var hotkeyInteractive = ReadHotkey(root, "hotkey_interactive_overlay", defaults.HotkeyInteractiveOverlay, warnings);
         var timedSeconds = ReadTimedSeconds(root, defaults.TimedOverlaySeconds, warnings);
         var miningDisabled = ReadBool(root, "mining_disabled", defaults.MiningDisabled, warnings);
+        var nameTrackingDisabled = ReadBool(root, "name_tracking_disabled", defaults.NameTrackingDisabled, warnings);
+        var nameBracketsDisabled = ReadBool(root, "name_brackets_disabled", defaults.NameBracketsDisabled, warnings);
+        var infoPanelDisabled = ReadBool(root, "info_panel_disabled", defaults.InfoPanelDisabled, warnings);
         var miningZoom = SnapZoom(ReadInt(root, "mining_label_zoom_percent", defaults.MiningLabelZoomPercent,
             AppSettings.MiningLabelZoomPercentMin, AppSettings.MiningLabelZoomPercentMax, warnings));
         var orgDisplay = ReadOrgDisplay(root, defaults.PanelOrgDisplay, warnings);
@@ -349,11 +403,18 @@ public static class AppSettingsToml
             HotkeyInteractiveOverlay = hotkeyInteractive,
             TimedOverlaySeconds = timedSeconds,
             MiningDisabled = miningDisabled,
+            NameTrackingDisabled = nameTrackingDisabled,
+            NameBracketsDisabled = nameBracketsDisabled,
+            InfoPanelDisabled = infoPanelDisabled,
             MiningLabelZoomPercent = miningZoom,
-            PanelWidthPercent = panelWidth,
-            PanelTextSize = panelText,
-            PanelRightGapPercent = panelRightGap,
-            PanelVerticalGapPercent = panelVerticalGap,
+            TextSizePercent = textSize,
+            InfoPanelLeftPercent = info.Left,
+            InfoPanelTopPercent = info.Top,
+            InfoPanelWidthPercent = info.Width,
+            InfoPanelHeightPercent = info.Height,
+            IoListWidthPercent = listWidth,
+            IoTopPercent = ioTop,
+            IoBottomPercent = ioBottom,
             PanelOrgDisplay = orgDisplay,
             PanelMainOrgOnly = mainOrgOnly,
             DateFormat = dateFormat,
@@ -366,6 +427,9 @@ public static class AppSettingsToml
             BoundaryBottom = boundaryBottom,
             BoundaryLeft = boundaryLeft,
             BoundaryRight = boundaryRight,
+            MiningBoundaryTopPx = mining.Top,
+            MiningBoundaryBottomPx = mining.Bottom,
+            MiningBoundaryWidthPx = mining.Width,
             CpuUsage = cpuUsage,
             DeveloperTrace = developerTrace,
             DiagnosticView = diagnosticView,
@@ -472,6 +536,38 @@ public static class AppSettingsToml
         return fallback;
     }
 
+    private static readonly string[] InfoPanelKeys = { "info_panel_left_percent", "info_panel_top_percent", "info_panel_width_percent", "info_panel_height_percent" };
+
+    private const int OldTextSizeMin = 8;
+    private const int OldTextSizeMax = 25;
+    private const int OldGapMin = 0;
+    private const int OldGapMax = 15;
+
+    internal static int SnapTextSize(int percent)
+    {
+        var step = AppSettings.TextSizePercentStep;
+        var snapped = (int)Math.Round(percent / (double)step, MidpointRounding.AwayFromZero) * step;
+        return Math.Clamp(snapped, AppSettings.TextSizePercentMin, AppSettings.TextSizePercentMax);
+    }
+
+    internal static int TextSizeFromPixels(int pixels) => SnapTextSize((int)Math.Round(pixels * 100 / AppSettings.TextSizeAt100Px, MidpointRounding.AwayFromZero));
+
+    public static (int Left, int Top, int Width, int Height) FitInfoPanel(int left, int top, int width, int height)
+    {
+        width = Math.Clamp(width, AppSettings.InfoPanelWidthPercentMin, AppSettings.InfoPanelWidthPercentMax);
+        left = Math.Clamp(left, AppSettings.InfoPanelLeftPercentMin, 100 - width);
+        height = Math.Clamp(height, AppSettings.InfoPanelHeightPercentMin, 100);
+        top = Math.Clamp(top, 0, 100 - height);
+        return (left, top, width, height);
+    }
+
+    internal static (int Top, int Bottom, int Width) FitMiningBoundary(int top, int bottom, int width)
+    {
+        top = Math.Clamp(top, 0, AppSettings.MiningBoundaryPxMax - AppSettings.MiningBoundaryHeightPxMin);
+        bottom = Math.Clamp(bottom, top + AppSettings.MiningBoundaryHeightPxMin, AppSettings.MiningBoundaryPxMax);
+        return (top, bottom, Math.Clamp(width, AppSettings.MiningBoundaryWidthPxMin, AppSettings.MiningBoundaryWidthPxMax));
+    }
+
     private const int OldPanelWidthMin = 8;
     private const int OldPanelWidthMax = 25;
     private const int OldDossierWidthMin = 25;
@@ -486,7 +582,7 @@ public static class AppSettingsToml
             return (dossier, panel);
         var fittedDossier = Math.Max(AppSettings.DossierWidthPercentMin, DossierText.MaxDossierPercent(panel));
         var fittedPanel = Math.Min(panel, DossierText.MaxPanelPercent(fittedDossier));
-        warnings.Add($"dossier_width_percent {dossier} and panel_width_percent {panel} do not fit beside each other; using {fittedDossier} and {fittedPanel}.");
+        warnings.Add($"dossier_width_percent {dossier} and io_list_width_percent {panel} do not fit beside each other; using {fittedDossier} and {fittedPanel}.");
         return (fittedDossier, fittedPanel);
     }
 
@@ -515,14 +611,14 @@ public static class AppSettingsToml
             return fallback;
         if (raw is string text)
         {
-            foreach (var mode in new[] { TraceMode.All, TraceMode.Reading, TraceMode.Off })
+            foreach (var mode in new[] { TraceMode.All, TraceMode.Reading, TraceMode.Mining, TraceMode.Off })
             {
                 if (text.Trim().Equals(TraceModeText(mode), StringComparison.OrdinalIgnoreCase))
                     return mode;
             }
         }
 
-        warnings.Add($"{Key}: must be \"all\", \"reading\" or \"off\"; using \"{TraceModeText(fallback)}\".");
+        warnings.Add($"{Key}: must be \"all\", \"reading\", \"mining\" or \"off\"; using \"{TraceModeText(fallback)}\".");
         return fallback;
     }
 

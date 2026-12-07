@@ -11,7 +11,6 @@ public enum RequestKind
     ReadCrop,
     CheckCrop,
     ScanArea,
-    MiningSearch,
     MiningCrop,
 }
 
@@ -31,6 +30,8 @@ public enum EndReason
     TakenBack,
 
     NewbornMissed,
+
+    NameTrackingOff,
 }
 
 [Flags]
@@ -81,7 +82,7 @@ public static class CaptureRule
     }
 }
 
-public sealed record SessionMemoryEntry(string Name, double Width, double Height, double EndedMs, EndReason Reason, double LineHeight = 0.0, MarkerIdentity? Identity = null);
+public sealed record SessionMemoryEntry(string Name, double EndedMs, EndReason Reason, double LineHeight = 0.0, MarkerIdentity? Identity = null);
 
 public abstract record IndexUpdate(PipelineGroup Group, double FrameMs, int Epoch)
 {

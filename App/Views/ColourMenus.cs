@@ -96,6 +96,31 @@ public static class ColourMenus
         return menu;
     }
 
+    public sealed record Choice(string Text, OverlayColor? Colour, bool Current, Action? Pick)
+    {
+        public static Choice Line { get; } = new(string.Empty, null, false, null);
+    }
+
+    public static ContextMenu Choices(IEnumerable<Choice> choices, string empty)
+    {
+        var menu = NewMenu();
+        foreach (var choice in choices)
+        {
+            if (choice.Pick is null)
+            {
+                menu.Items.Add(new Separator());
+                continue;
+            }
+            var item = choice.Colour is { } colour ? ColourItem(colour, choice.Pick) : Item(choice.Text, true, choice.Pick);
+            item.Header = choice.Text;
+            item.IsChecked = choice.Current;
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count == 0)
+            menu.Items.Add(Caption(empty));
+        return menu;
+    }
+
     private static readonly Uri LookUri = new("/IRIS;component/Views/IoMenus.xaml", UriKind.Relative);
     private static ResourceDictionary? s_look;
     private static bool s_lookTried;

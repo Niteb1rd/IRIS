@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using Iris.Core.Mining;
 using Iris.Core.Overlay;
 using OpenCvSharp;
@@ -34,13 +33,13 @@ public sealed class MiningLossCapture : IDisposable
     {
         if (Emit is null)
             return;
-        if (read.State is SignalState.None or SignalState.Disqualified)
+        if (read.State is SignalState.None)
         {
             Clear();
             return;
         }
 
-        if (SignalConfidence.IsConfident(read, _settings.ConfidentMargin) && read.Value is { } value)
+        if (read.State == SignalState.Signal && read.Value is { } value)
         {
             if (value != _streakValue)
             {
@@ -84,58 +83,18 @@ public sealed class MiningLossCapture : IDisposable
         _good = null;
     }
 
-    public static (bool Mismatch, bool Conflict) Compare(string digits, IEnumerable<SignalRead> reads, double margin)
-    {
-        var mismatch = false;
-        foreach (var read in reads)
-        {
-            if (read.DigitScores is not { } scores || scores.Count != digits.Length)
-            {
-                mismatch = true;
-                continue;
-            }
-
-            for (var i = 0; i < scores.Count; i++)
-            {
-                var (best, lead) = Best(scores[i]);
-                if (lead >= margin && best != digits[i] - '0')
-                    return (mismatch, true);
-            }
-        }
-
-        return (mismatch, false);
-    }
-
-    private static (int Digit, double Lead) Best(double[] scores)
-    {
-        int best = -1;
-        double top = double.NegativeInfinity, second = double.NegativeInfinity;
-        for (var d = 0; d < scores.Length; d++)
-        {
-            if (scores[d] > top)
-            {
-                second = top;
-                top = scores[d];
-                best = d;
-            }
-            else if (scores[d] > second)
-            {
-                second = scores[d];
-            }
-        }
-
-        return (best, top - second);
-    }
+    public static bool Mismatch(string digits, IEnumerable<SignalRead> reads) =>
+        reads.Any(read => MiningBoxReader.Digits(read.Text).Length != digits.Length);
 
     private void Finish(int value, MiningTable table)
     {
         var digits = value.ToString(CultureInfo.InvariantCulture);
-        var (mismatch, conflict) = Compare(digits, _after.Select(a => a.Read), _settings.ConfidentMargin);
+        var mismatch = Mismatch(digits, _after.Select(a => a.Read));
         var inTable = table.Contains(value) || table.AboveLimitLabel(value) is not null;
         var unsure = !inTable || mismatch;
         var good = _good!;
         var key = (value, unsure);
-        if (conflict || (_lastSent.TryGetValue(key, out var lastMs) && good.FrameMs - lastMs < _settings.LossCooldownMs))
+        if (_lastSent.TryGetValue(key, out var lastMs) && good.FrameMs - lastMs < _settings.LossCooldownMs)
         {
             DropGroup();
             return;
@@ -147,7 +106,7 @@ public sealed class MiningLossCapture : IDisposable
             shots.Add(new LossShot("after" + (i + 1).ToString(CultureInfo.InvariantCulture), _after[i].Image, _after[i].Window, _after[i].Sequence, _after[i].FrameMs));
         var label = value.ToString("N0", CultureInfo.InvariantCulture);
         var line = TraceLine.Begin(good.FrameMs, "mng", "loss").Str("kind", "mining").Str("label", label).Bool("unsure", unsure)
-            .Str("reason", !inTable ? "value not in the table" : mismatch ? "digit count differs" : "unreadable after a confident streak")
+            .Str("reason", !inTable ? "value not in the table" : mismatch ? "digit count differs" : "unreadable after a sure streak")
             .Str("tableLabel", table.Lookup(value) ?? table.AboveLimitLabel(value)).Num("dh", good.Read.DigitHeight, 1).Array("shots");
         for (var i = 0; i < shots.Count; i++)
         {
@@ -155,34 +114,12 @@ public sealed class MiningLossCapture : IDisposable
             var shot = shots[i];
             line.Item().Str("role", shot.Role).Int("seq", shot.Sequence).Num("fms", shot.FrameMs)
                 .Box("win", new PixelRect(shot.Window.X, shot.Window.Y, shot.Window.Width, shot.Window.Height))
-                .Str("state", read.State.ToString()).Str("text", read.Text).Num("margin", SignalConfidence.MinMargin(read), 3).Str("digits", DigitText(read));
+                .Str("state", read.State.ToString()).Str("text", read.Text).Num("margin", read.MinMargin, 2);
         }
 
         var sidecar = line.EndArray().Text();
         _good = null;
         _after.Clear();
         Emit!(new LossGroup(unsure, digits, shots, sidecar));
-    }
-
-    private static string DigitText(SignalRead read)
-    {
-        if (read.DigitScores is not { } scores)
-            return string.Empty;
-        var text = new StringBuilder();
-        foreach (var place in scores)
-        {
-            if (place.Length == 0)
-                continue;
-            var (best, lead) = Best(place);
-            var second = -1;
-            for (var d = 0; d < place.Length; d++)
-                if (d != best && (second < 0 || place[d] > place[second]))
-                    second = d;
-            if (text.Length > 0)
-                text.Append(' ');
-            text.Append(CultureInfo.InvariantCulture, $"{best}:{place[best]:0.00}/{second}:{(second >= 0 ? place[second] : double.NaN):0.00} lead {lead:0.00}");
-        }
-
-        return text.ToString();
     }
 }

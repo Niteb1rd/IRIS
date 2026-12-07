@@ -1,7 +1,6 @@
 using System;
 using System.Threading;
 using System.Windows;
-using System.Windows.Interop;
 using System.Windows.Threading;
 using Iris.App.Views;
 using Iris.Core;
@@ -18,19 +17,16 @@ public sealed record CaptureGate(bool Active, PixelRect Bounds, IntPtr Handle = 
 
 public sealed partial class OverlayController : IDisposable
 {
-    public const int TestSeconds = 15;
     public const double ToastSeconds = 2;
 
     private readonly AppServices _services;
     private readonly ImportCoordinator _imports;
     private readonly GameWindowTracker _tracker;
     private readonly BorderlessNoticeTracker _notice = new();
-    private readonly DispatcherTimer _testTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
-    private OverlayWindow? _testWindow;
     private volatile BracketRenderer? _bracketRenderer;
     private OverlayWindow? _panelWindow;
-    private OverlayWindow? _miningWindow;
+    private MiningLabelSprite? _miningSprite;
     private OverlayModel _liveModel = OverlayModel.Empty;
     private MarkerIndex? _index;
     private PipelineSettings _pipeSettings = PipelineSettings.Default;
@@ -50,11 +46,6 @@ public sealed partial class OverlayController : IDisposable
     private readonly DispatcherTimer _timedTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private int _timedShownSeconds = -1;
 
-    private OverlayModel? _testModel;
-    private PixelRect _testBounds;
-    private AppSettings? _testSettings;
-    private long _testEndTick;
-
     public OverlayController(AppServices services, ImportCoordinator imports)
     {
         _services = services;
@@ -62,7 +53,6 @@ public sealed partial class OverlayController : IDisposable
         _tracker = new GameWindowTracker(services.Log, services.Clock, () => !services.IsOverlayDisabled);
         _tracker.Changed += OnGameWindowChanged;
         _tracker.Checked += OnGameWindowChecked;
-        _testTimer.Tick += OnTestTick;
         _toastTimer.Tick += OnToastTick;
         _timedTimer.Tick += OnTimedTick;
         services.SettingsApplied += OnSettingsApplied;
@@ -72,23 +62,6 @@ public sealed partial class OverlayController : IDisposable
 
     public HotkeyManager Hotkeys { get; }
 
-    public event EventHandler? TestStateChanged;
-
-    public bool IsTestRunning => _testModel is not null;
-
-    public TestOverlayPart TestPart { get; private set; }
-
-    public int TestSecondsLeft
-    {
-        get
-        {
-            if (_testModel is null)
-                return 0;
-            var left = _testEndTick - Environment.TickCount64;
-            return left <= 0 ? 0 : (int)((left + 999) / 1000);
-        }
-    }
-
     public CaptureGate Gate => _gate;
 
     public event EventHandler? GateChanged;
@@ -96,6 +69,10 @@ public sealed partial class OverlayController : IDisposable
     public event EventHandler? InteractiveRequested;
 
     public GameWindowSnapshot GameWindow => _tracker.Current;
+
+    public double GameFovDegrees => BitConverter.Int64BitsToDouble(Interlocked.Read(ref _gameFovBits));
+
+    private long _gameFovBits = BitConverter.DoubleToInt64Bits(double.NaN);
 
     public MarkerIndex? LiveIndex => _index;
 
@@ -140,8 +117,9 @@ public sealed partial class OverlayController : IDisposable
         var nowMs = StopwatchClock.Shared.NowMs;
         if (renderLoop)
             NotePickup(index, snapshot, nowMs);
-        return IndexModel.ModelAt(snapshot, nowMs + refreshPeriodMs, _pipeSettings, _liveSettings, previous, _services.Settings.TrackingLossDisplaySeconds * 1000.0, refreshPeriodMs,
-            _services.IsDiagnosticViewOn);
+        var settings = _services.Settings;
+        return IndexModel.ModelAt(snapshot, nowMs + refreshPeriodMs, _pipeSettings, _liveSettings, previous, settings.TrackingLossDisplaySeconds * 1000.0, refreshPeriodMs,
+            _services.IsDiagnosticViewOn, brackets: !settings.NameBracketsDisabled, panel: !settings.InfoPanelDisabled);
     }
 
     private void TraceModel(OverlayModel model, double refreshPeriodMs)
@@ -204,7 +182,7 @@ public sealed partial class OverlayController : IDisposable
         var emptied = model.Brackets.Count == 0 && previous.Brackets.Count > 0;
         if (emptied && Interlocked.Exchange(ref _evaluatePending, 1) == 0)
         {
-            _testTimer.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+            _toastTimer.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
             {
                 Interlocked.Exchange(ref _evaluatePending, 0);
                 Evaluate();
@@ -234,7 +212,7 @@ public sealed partial class OverlayController : IDisposable
         _toastText = null;
         _toastTimer.Stop();
 
-        var onScreen = announce && _testModel is null && _tracker.Current.State == GameWindowState.Ready;
+        var onScreen = announce && _tracker.Current.State == GameWindowState.Ready;
         var disable = !_services.Settings.OverlayDisabled;
         var text = disable ? "Overlay OFF" : "Overlay ON";
         if (onScreen)
@@ -285,7 +263,7 @@ public sealed partial class OverlayController : IDisposable
 
     private void OnSettingsApplied(object? sender, EventArgs e)
     {
-        var dispatcher = _testTimer.Dispatcher;
+        var dispatcher = _toastTimer.Dispatcher;
         if (dispatcher.CheckAccess())
             ApplySettingsChange();
         else
@@ -298,8 +276,7 @@ public sealed partial class OverlayController : IDisposable
             return;
         Hotkeys.Apply(_services.Settings);
         var visibleInCapture = _services.Settings.OverlayShownInCapture;
-        foreach (var window in new[] { _testWindow, _panelWindow, _miningWindow })
-            window?.SetVisibleInCapture(visibleInCapture);
+        _panelWindow?.SetVisibleInCapture(visibleInCapture);
         _bracketRenderer?.SetVisibleInCapture(visibleInCapture);
         if (_timedRun.IsActive && !_services.Settings.OverlayDisabled)
             EndTimedRun(expired: false);
@@ -311,19 +288,9 @@ public sealed partial class OverlayController : IDisposable
         if (_disposed)
             return;
 
-        if (_testModel is not null && _testSettings is not null)
-        {
-            SetGate(CaptureGate.Off);
-            _bracketRenderer?.Hide();
-            _panelWindow?.HideOverlay();
-            _miningWindow?.HideOverlay();
-            EnsureTestWindow().Present(_testModel, _testBounds, _testSettings);
-            return;
-        }
-
-        _testWindow?.HideOverlay();
-
         var snapshot = _tracker.Current;
+        if (snapshot.ProcessId != 0)
+            Interlocked.Exchange(ref _gameFovBits, BitConverter.DoubleToInt64Bits(snapshot.Fov ?? double.NaN));
         _liveModel = ModelAtNow(_liveModel, DisplayTiming.RefreshPeriodMs(snapshot.Handle));
         var settings = _services.Settings;
         var ready = snapshot.State == GameWindowState.Ready;
@@ -340,7 +307,6 @@ public sealed partial class OverlayController : IDisposable
         if (disabled)
         {
             _bracketRenderer?.Hide();
-            _miningWindow?.HideOverlay();
             if (toast is null)
                 _panelWindow?.HideOverlay();
             else
@@ -350,7 +316,8 @@ public sealed partial class OverlayController : IDisposable
 
         var liveModel = _liveModel;
         _bracketsWanted = liveModel.Brackets.Count > 0;
-        if (liveModel.Brackets.Count > 0 || _trace is not null)
+        UpdateMiningSprite(liveModel.Mining, settings.MiningLabelZoomPercent / 100.0);
+        if (liveModel.Brackets.Count > 0 || liveModel.Mining is not null || _trace is not null)
             EnsureBracketRenderer().Show(snapshot.Bounds, snapshot.Handle, liveModel);
         else
             _bracketRenderer?.Hide();
@@ -359,11 +326,20 @@ public sealed partial class OverlayController : IDisposable
             EnsurePanelWindow().Present(WithNotes(liveModel), snapshot.Bounds, settings, toast);
         else
             _panelWindow?.Present(liveModel, snapshot.Bounds, settings, toast);
+    }
 
-        if (liveModel.Mining is not null)
-            EnsureMiningWindow().Present(liveModel, snapshot.Bounds, settings);
-        else
-            _miningWindow?.HideOverlay();
+    private void UpdateMiningSprite(MiningLabelItem? look, double zoom)
+    {
+        if (look is null)
+        {
+            _miningSprite = null;
+            _bracketRenderer?.SetMiningLabel(null);
+            return;
+        }
+
+        if (_miningSprite is not { } sprite || !Equals(sprite.Look, look) || sprite.Zoom != zoom)
+            _miningSprite = OverlayPainter.MiningSprite(look, zoom);
+        EnsureBracketRenderer().SetMiningLabel(_miningSprite);
     }
 
     private OverlayModel WithNotes(OverlayModel model)
@@ -377,13 +353,13 @@ public sealed partial class OverlayController : IDisposable
             var entry = model.Panel[i];
             if (entry.Status is not null)
                 continue;
-            var note = notes.PanelText(entry.Handle);
+            var note = notes.PanelText(entry.Handle, _services.Settings.DateFormat);
             if (note == entry.Note)
                 continue;
             changed ??= System.Linq.Enumerable.ToArray(model.Panel);
             changed[i] = entry with { Note = note };
         }
-        return changed is null ? model : new OverlayModel(model.Brackets, changed, model.Boundary, model.Note, model.Mining);
+        return changed is null ? model : new OverlayModel(model.Brackets, changed, model.Note, model.Mining, model.MiningBox);
     }
 
     private void SetGate(CaptureGate gate)
@@ -398,20 +374,15 @@ public sealed partial class OverlayController : IDisposable
     {
         _bracketRenderer?.Hide();
         _panelWindow?.HideOverlay();
-        _miningWindow?.HideOverlay();
     }
 
     private void WarnWindow(string text) => _services.Log.Write(_services.Clock.UtcNow, text);
-
-    private OverlayWindow EnsureTestWindow() => _testWindow ??= new OverlayWindow(OverlayLayer.All, WarnWindow, _services.Settings.OverlayShownInCapture);
 
     private BracketRenderer EnsureBracketRenderer() =>
         _bracketRenderer ??= new BracketRenderer(
             RenderModel, WarnWindow, _services.Settings.OverlayShownInCapture, _services.Milestones.BracketDrawn, _trace is null ? null : new Func<string>(StampText));
 
-    private OverlayWindow EnsurePanelWindow() => _panelWindow ??= new OverlayWindow(OverlayLayer.Panel, WarnWindow, _services.Settings.OverlayShownInCapture);
-
-    private OverlayWindow EnsureMiningWindow() => _miningWindow ??= new OverlayWindow(OverlayLayer.Mining, WarnWindow, _services.Settings.OverlayShownInCapture);
+    private OverlayWindow EnsurePanelWindow() => _panelWindow ??= new OverlayWindow(WarnWindow, _services.Settings.OverlayShownInCapture);
 
     public void Dispose()
     {
@@ -429,13 +400,8 @@ public sealed partial class OverlayController : IDisposable
         _tracker.Checked -= OnGameWindowChecked;
         PromptDialog.CloseNotice();
         _tracker.Dispose();
-        _testTimer.Stop();
-        _testTimer.Tick -= OnTestTick;
-        foreach (var window in new[] { _testWindow, _panelWindow, _miningWindow })
-            window?.Close();
-        _testWindow = null;
+        _panelWindow?.Close();
         _panelWindow = null;
-        _miningWindow = null;
         var renderer = _bracketRenderer;
         _bracketRenderer = null;
         renderer?.Dispose();

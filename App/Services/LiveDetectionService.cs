@@ -77,7 +77,6 @@ public sealed partial class LiveDetectionService : IDisposable
     private double _lastIndexPublishMs;
 
     private int _miningCropsKept;
-    private int _tableCropsKept;
     private int _readCropsKept;
     private int _verifiedCropsKept;
     private readonly int[] _lossGroupsKept = new int[2];
@@ -209,7 +208,7 @@ public sealed partial class LiveDetectionService : IDisposable
     {
         CollectCpu();
         var markers = _index.Current.Markers;
-        return stats.TakeSummary(now, markers.Count, markers.Count(m => m.Status == PlateStatus.Confirmed), _pipe.MaxReadsPerTick, 0, _counters.Take());
+        return stats.TakeSummary(now, markers.Count, markers.Count(m => m.Status == PlateStatus.Confirmed), _pipe.MaxReadsPerTick, _counters.Take());
     }
 
     private PipelineSettings Rated(CpuUsage usage) => _rated.TryGetValue(usage, out var rated) ? rated : _rated[CpuUsage.Normal];

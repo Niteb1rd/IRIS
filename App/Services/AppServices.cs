@@ -67,6 +67,7 @@ public sealed partial class AppServices : IDisposable
         Validator = new RowValidator(database, rsi, Clock, CacheSettings, log);
         Refresher = new CacheRefresher(database, rsi, Clock, CacheSettings);
         Sounds = new UiSoundPlayer(log, Clock);
+        LoadSoundSettings();
     }
 
     public IClock Clock => SystemClock.Instance;

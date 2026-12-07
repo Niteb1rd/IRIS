@@ -29,32 +29,6 @@
             </StackPanel>
         </DataTemplate>
 
-        <Style x:Key="AccentSwatch" TargetType="RadioButton">
-            <Setter Property="Width" Value="26" />
-            <Setter Property="Height" Value="26" />
-            <Setter Property="Margin" Value="0,0,6,0" />
-            <Setter Property="GroupName" Value="UiAccent" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Ring" CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource Iris.SwatchBorder}" Padding="2" Background="Transparent">
-                            <Border CornerRadius="2" Background="{TemplateBinding Background}" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Ring" Property="BorderThickness" Value="2" />
-                                <Setter TargetName="Ring" Property="Padding" Value="1" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Ring" Property="BorderThickness" Value="3" />
-                                <Setter TargetName="Ring" Property="Padding" Value="1" />
-                                <Setter TargetName="Ring" Property="BorderBrush" Value="{DynamicResource Iris.Text}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
 
         <DataTemplate x:Key="StatusCellTemplate">
             <StackPanel Margin="0,4,0,0">
@@ -454,17 +428,20 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <ComboBox x:Name="TimedSecondsCombo" Grid.Column="0" Width="55" Margin="0,2" VerticalAlignment="Center"
-                                          SelectionChanged="OnSettingChanged"
-                                          ToolTip="While the overlay is off, the hotkey turns it on for this many seconds (not saved)." />
-                                <TextBlock Grid.Column="1" Text="Seconds" VerticalAlignment="Center" Margin="6,0,8,0" />
+                                <TextBox x:Name="TimedSecondsBox" Grid.Column="0" Width="40" MaxLength="3" Margin="0,2" Padding="2,2" VerticalAlignment="Center"
+                                         HorizontalContentAlignment="Center" InputMethod.IsInputMethodEnabled="False"
+                                         PreviewTextInput="OnTimedSecondsTextInput" TextChanged="OnTimedSecondsChanged"
+                                         ToolTip="While the overlay is off, the hotkey turns it on for this many seconds (10-999; not saved)." />
+                                <TextBlock Grid.Column="1" Text="s" VerticalAlignment="Center" Margin="6,0,8,0" />
                                 <local:HotkeyBox x:Name="TimedHotkeyBox" Grid.Column="2" Margin="0,2" Padding="4,2"
                                                  HotkeyChanged="OnHotkeyBoxChanged" />
                             </Grid>
                             <Button Grid.Row="2" Grid.Column="2" Content="Clear" Padding="10,2" Margin="8,2,0,2"
                                     Click="OnClearTimedHotkey" />
-                            <TextBlock x:Name="TimedHotkeyError" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Foreground="{DynamicResource Iris.Error}"
-                                       TextWrapping="Wrap" Visibility="Collapsed" />
+                            <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2">
+                                <TextBlock x:Name="TimedSecondsError" Foreground="{DynamicResource Iris.Error}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <TextBlock x:Name="TimedHotkeyError" Foreground="{DynamicResource Iris.Error}" TextWrapping="Wrap" Visibility="Collapsed" />
+                            </StackPanel>
 
                             <TextBlock Grid.Row="4" Grid.Column="0" Text="Toggle Interactive Overlay" VerticalAlignment="Center" />
                             <local:HotkeyBox x:Name="InteractiveHotkeyBox" Grid.Row="4" Grid.Column="1" Margin="0,2" Padding="4,2"
@@ -530,19 +507,6 @@
                                   Checked="OnSettingChanged" Unchecked="OnSettingChanged" Click="OnVisibleInCaptureClick" ToolTipService.ShowOnDisabled="True" />
                         <CheckBox x:Name="HideCaptureBorderCheck" Content="Hide yellow capture border (Windows asks once)" Margin="0,0,0,8"
                                   Checked="OnSettingChanged" Unchecked="OnSettingChanged" ToolTipService.ShowOnDisabled="True" />
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="CPU Usage" VerticalAlignment="Center" />
-                            <ComboBox x:Name="CpuUsageCombo" Grid.Column="1" Margin="0,3" SelectionChanged="OnSettingChanged"
-                                      ToolTip="Higher settings find and confirm names sooner but use more CPU. Tracking always runs at the game's frame rate.">
-                                <ComboBoxItem Content="Normal" />
-                                <ComboBoxItem Content="High" />
-                                <ComboBoxItem Content="Ultra" />
-                            </ComboBox>
-                        </Grid>
                         <Grid x:Name="DeveloperTraceRow" Margin="0,0,0,6" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="250" />
@@ -550,9 +514,10 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Developer Trace" VerticalAlignment="Center" />
                             <ComboBox x:Name="DeveloperTraceCombo" Grid.Column="1" Margin="0,3" SelectionChanged="OnSettingChanged"
-                                      ToolTip="Which lines the trace file in Logs holds. Reading only leaves out tracking, capture and render lines (about a tenth of the size). Off closes the file at once; a new file starts the next time detection starts.">
+                                      ToolTip="Which lines the trace file in Logs holds. Reading only leaves out tracking, capture and render lines (about a tenth of the size). Mining only keeps the mining signal's lines. Off closes the file at once; a new file starts the next time detection starts.">
                                 <ComboBoxItem Content="Everything" />
                                 <ComboBoxItem Content="Reading only" />
+                                <ComboBoxItem Content="Mining only" />
                                 <ComboBoxItem Content="Off" />
                             </ComboBox>
                         </Grid>
@@ -560,171 +525,6 @@
                                   Checked="OnSettingChanged" Unchecked="OnSettingChanged"
                                   ToolTip="A grey underline under every tracked marker without a bracket, and in the right panel what each unconfirmed marker reads (? = unsure letter) and what is happening to it." />
 
-                        <TextBlock Text="Tracking Boundary" FontWeight="SemiBold" Margin="0,16,0,4" />
-                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Iris.Hint}" Margin="0,0,0,6"
-                                   Text="Looks for players in the defined area. Note: Star Citizen does not show names close to the screen edge, so shrinking the area improves performance." />
-                        <Button x:Name="BoundaryTestButton" Content="Show Boundary" HorizontalAlignment="Left"
-                                Padding="12,4" Margin="0,0,0,6" Click="OnShowBoundary" />
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                                <ColumnDefinition Width="82" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Top" VerticalAlignment="Center" />
-                            <Slider x:Name="BoundaryTopSlider" Grid.Row="0" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
-                                    ValueChanged="OnOverlaySliderChanged" />
-                            <TextBlock Grid.Row="0" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=BoundaryTopSlider, StringFormat='{}{0:0}%'}" />
-
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Bottom" VerticalAlignment="Center" />
-                            <Slider x:Name="BoundaryBottomSlider" Grid.Row="1" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
-                                    ValueChanged="OnOverlaySliderChanged" />
-                            <TextBlock Grid.Row="1" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=BoundaryBottomSlider, StringFormat='{}{0:0}%'}" />
-
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Left" VerticalAlignment="Center" />
-                            <Slider x:Name="BoundaryLeftSlider" Grid.Row="2" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
-                                    ValueChanged="OnOverlaySliderChanged" />
-                            <TextBlock Grid.Row="2" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=BoundaryLeftSlider, StringFormat='{}{0:0}%'}" />
-
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Right" VerticalAlignment="Center" />
-                            <Slider x:Name="BoundaryRightSlider" Grid.Row="3" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
-                                    ValueChanged="OnOverlaySliderChanged" />
-                            <TextBlock Grid.Row="3" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=BoundaryRightSlider, StringFormat='{}{0:0}%'}" />
-
-                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Keep Lost Players in Panel" VerticalAlignment="Center" />
-                            <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,3">
-                                <ComboBox x:Name="TrackingLossCombo" Width="55" VerticalAlignment="Center" SelectionChanged="OnSettingChanged"
-                                          ToolTip="How long a player stays in the right panel after IRIS last saw the nameplate." />
-                                <TextBlock Text="Seconds" VerticalAlignment="Center" Margin="6,0,0,0" />
-                            </StackPanel>
-                        </Grid>
-
-                        <TextBlock Text="Overlay" FontWeight="SemiBold" Margin="0,16,0,4" />
-                        <Button x:Name="PanelTestButton" Content="Show Overlay" HorizontalAlignment="Left"
-                                Padding="12,4" Margin="0,0,0,6" Click="OnShowOverlay" />
-                        <CheckBox x:Name="MainOrgOnlyCheck" Content="Display only main org in right panel (unless another org determines color)" Margin="0,0,0,6"
-                                  Checked="OnPanelOrgOptionChanged" Unchecked="OnPanelOrgOptionChanged"
-                                  ToolTip="Only changes what the right panel and the Interactive Overlay's list show (the dossier lists every org). The Orgs and Org-Attribute tabs' &quot;Only check main org&quot; decides the colors." />
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Display Org in Right Panel" VerticalAlignment="Center" />
-                            <ComboBox x:Name="OrgDisplayCombo" Grid.Column="1" Margin="0,3" SelectionChanged="OnPanelOrgOptionChanged"
-                                      ToolTip="Full Name shows the org's name as RSI shows it (its SID until IRIS has read the name).">
-                                <ComboBoxItem Content="Full Name" />
-                                <ComboBoxItem Content="SID" />
-                            </ComboBox>
-                        </Grid>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Date Format" VerticalAlignment="Center" />
-                            <ComboBox x:Name="DateFormatCombo" Grid.Column="1" Margin="0,3" SelectionChanged="OnSettingChanged"
-                                      ToolTip="How the Interactive Overlay shows dates. Star Citizen adds 930 years (2026 is 2956). Saved dates stay real.">
-                                <ComboBoxItem Content="Star Citizen" />
-                                <ComboBoxItem Content="Real Life" />
-                            </ComboBox>
-                        </Grid>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Accent Color" VerticalAlignment="Center"
-                                       ToolTip="The colour of the panels' edge lines and highlights. Only the look: brackets keep their own colours." />
-                            <WrapPanel x:Name="AccentSwatches" Grid.Column="1" Margin="0,3" />
-                        </Grid>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                                <ColumnDefinition Width="82" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Panel Width" VerticalAlignment="Center" />
-                            <Slider x:Name="PanelWidthSlider" Grid.Row="0" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="4"
-                                    ValueChanged="OnWidthSliderChanged"
-                                    ToolTip="Width of the right panel and of the Interactive Overlay's player list, in percent of the game window. Limited by the Dossier Width: both must fit side by side." />
-                            <TextBlock Grid.Row="0" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=PanelWidthSlider, StringFormat='{}{0:0}%'}" />
-
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Text Size" VerticalAlignment="Center" />
-                            <Slider x:Name="PanelTextSizeSlider" Grid.Row="1" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="4"
-                                    ValueChanged="OnOverlaySliderChanged" />
-                            <TextBlock Grid.Row="1" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=PanelTextSizeSlider, StringFormat='{}{0:0} px'}" />
-
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Right Gap" VerticalAlignment="Center" />
-                            <Slider x:Name="PanelRightGapSlider" Grid.Row="2" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="4"
-                                    ValueChanged="OnOverlaySliderChanged"
-                                    ToolTip="Gap between the right panel and the game window's right edge during play. The Interactive Overlay places its player list beside the dossier instead." />
-                            <TextBlock Grid.Row="2" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=PanelRightGapSlider, StringFormat='{}{0:0}%'}" />
-
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Vertical Gap" VerticalAlignment="Center" />
-                            <Slider x:Name="PanelVerticalGapSlider" Grid.Row="3" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="4"
-                                    ValueChanged="OnOverlaySliderChanged"
-                                    ToolTip="Gap above and below the right panel and the Interactive Overlay's panels, in percent of the game window's height." />
-                            <TextBlock Grid.Row="3" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=PanelVerticalGapSlider, StringFormat='{}{0:0}%'}" />
-
-                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Dossier Width" VerticalAlignment="Center" />
-                            <Slider x:Name="DossierWidthSlider" Grid.Row="4" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5"
-                                    ValueChanged="OnWidthSliderChanged"
-                                    ToolTip="Width of the Interactive Overlay's dossier, in percent of the game window. It is centred, with the player list beside it; limited by the Panel Width." />
-                            <TextBlock Grid.Row="4" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=DossierWidthSlider, StringFormat='{}{0:0}%'}" />
-                        </Grid>
-
-                        <Grid Margin="0,6,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                                <ColumnDefinition Width="82" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Sound Volume" VerticalAlignment="Center" />
-                            <Slider x:Name="SoundVolumeSlider" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="5" IsSnapToTickEnabled="True" SmallChange="5" LargeChange="10"
-                                    ValueChanged="OnOverlaySliderChanged"
-                                    ToolTip="Volume of the Interactive Overlay's sounds (opening and closing it, opening a dossier). 0% is off." />
-                            <TextBlock Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=SoundVolumeSlider, StringFormat='{}{0:0}%'}" />
-                            <Button Grid.Column="3" Content="Preview" Padding="12,2" VerticalAlignment="Center"
-                                    Click="OnPreviewSound" ToolTip="Plays the Interactive Overlay's opening sound at this volume." />
-                        </Grid>
 
                         <TextBlock Text="Cache" FontWeight="SemiBold" Margin="0,16,0,4" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
@@ -738,24 +538,8 @@
                                 Padding="12,4" Margin="0,0,0,8" Click="OnRefreshCache" />
 
                         <TextBlock Text="Mining" FontWeight="SemiBold" Margin="0,16,0,4" />
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                                <ColumnDefinition Width="82" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Mining Label Zoom" VerticalAlignment="Center" />
-                            <Slider x:Name="MiningZoomSlider" Grid.Column="1" Margin="0,3" VerticalAlignment="Center"
-                                    TickFrequency="10" IsSnapToTickEnabled="True" SmallChange="10" LargeChange="10"
-                                    ValueChanged="OnOverlaySliderChanged"
-                                    ToolTip="Size of the mining label: 100% is as tall as the signal's digits." />
-                            <TextBlock Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center"
-                                       Text="{Binding Value, ElementName=MiningZoomSlider, StringFormat='{}{0:0}%'}" />
-                        </Grid>
                         <Button Content="Edit Mining Signals Data" HorizontalAlignment="Left"
                                 Padding="12,4" Margin="0,0,0,8" Click="OnEditMiningData" />
-                        <CheckBox x:Name="MiningDisabledCheck" Content="Disable Mining Feature" Margin="0,0,0,8"
-                                  Checked="OnSettingChanged" Unchecked="OnSettingChanged" />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

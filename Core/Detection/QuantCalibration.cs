@@ -4,8 +4,6 @@ namespace Iris.Core.Detection;
 
 public sealed record QuantCalibration(string FileName, IReadOnlyList<double> Clips)
 {
-    public const long MaxFileBytes = 1 << 20;
-
     public const double MinClip = 1e-3;
 
     public static string? NamedFile(string json)

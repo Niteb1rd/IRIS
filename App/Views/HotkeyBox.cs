@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using Iris.App.Services;
 using Iris.Core.Config;
 
@@ -28,6 +29,20 @@ public sealed class HotkeyBox : TextBox
     }
 
     public event EventHandler? HotkeyChanged;
+
+    public bool IsCapturing => _capturing;
+
+    public (Brush Text, Brush Hint, Brush Error)? Colours
+    {
+        get => _colours;
+        set
+        {
+            _colours = value;
+            ShowText();
+        }
+    }
+
+    private (Brush Text, Brush Hint, Brush Error)? _colours;
 
     public string HotkeyValue
     {
@@ -164,17 +179,32 @@ public sealed class HotkeyBox : TextBox
         if (_capturing)
         {
             Text = _problem ?? CapturingText;
-            SetResourceReference(ForegroundProperty, _problem is null ? "Iris.Text" : "Iris.Error");
+            Paint(_problem is null ? "Iris.Text" : "Iris.Error");
         }
         else if (_value.Length == 0)
         {
             Text = NoneText;
-            SetResourceReference(ForegroundProperty, "Iris.Hint");
+            Paint("Iris.Hint");
         }
         else
         {
             Text = _value;
-            SetResourceReference(ForegroundProperty, "Iris.Text");
+            Paint("Iris.Text");
         }
+    }
+
+    private void Paint(string key)
+    {
+        if (_colours is not { } colours)
+        {
+            SetResourceReference(ForegroundProperty, key);
+            return;
+        }
+        Foreground = key switch
+        {
+            "Iris.Error" => colours.Error,
+            "Iris.Hint" => colours.Hint,
+            _ => colours.Text,
+        };
     }
 }

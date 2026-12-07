@@ -17,6 +17,7 @@ public sealed partial class TrackingWorker
     private int _finderLostSkipped;
     private double _finderMs;
     private bool _finderBroken;
+    private double _intervalMs = double.NaN;
 
     public Action<string>? FinderFailed { get; set; }
 
@@ -161,6 +162,10 @@ public sealed partial class TrackingWorker
             var line = LineOf(c);
             var cx = line.X + line.Width / 2.0;
             var top = line.Y;
+            (double CentreX, double Top)? carried = step.Lost ? null
+                : CarriedPlace(marker, step.Region, step.PredictedX, step.PredictedY, cx, top, frameMs, _intervalMs, step.Near, settings);
+            if (carried is { } kept)
+                (cx, top) = kept;
             var distanceWidth = DistanceWidthOf(c);
             current[marker.Id] = marker.AfterHit(frameMs, cx, top, line.Width, distanceWidth);
             var predictedCentre = step.PredictedX + marker.Width / 2.0;
@@ -200,7 +205,7 @@ public sealed partial class TrackingWorker
             }
 
             if (tracing)
-                TraceFinder(frame, step, c, line, shape);
+                TraceFinder(frame, step, c, line, shape, carried);
         }
 
         foreach (var step in _finderSteps)
@@ -235,14 +240,14 @@ public sealed partial class TrackingWorker
             _finderLostLook.Remove(id);
     }
 
-    private void TraceFinder(CapturedFrame frame, FinderStep step, FinderCandidate? c, PixelRect? line, string shape)
+    private void TraceFinder(CapturedFrame frame, FinderStep step, FinderCandidate? c, PixelRect? line, string shape, (double CentreX, double Top)? carried = null)
     {
         if (Trace.Line(_clock.NowMs, "trk", "mk") is not { } t)
             return;
         var m = step.Marker;
         var (vx, vy) = m.TrackingVelocity(0.0, m.MaxSpeedPxPerMs(_settings));
         t.Int("seq", frame.Sequence).Num("fms", frame.FrameMs).Int("mid", m.Id).Str("st", m.Status.ToString()).Str("name", m.Name)
-            .Bool("lost", step.Lost).Bool("crowded", false).Str("region", step.Region.Kind.ToString())
+            .Bool("lost", step.Lost).Str("region", step.Region.Kind.ToString())
             .Box("line", m.Line).Num("lineMs", m.LineMs).Num("lastFound", m.LastFoundMs)
             .Num("px", step.PredictedX).Num("py", step.PredictedY).Num("margin", step.Margin).Num("vx", vx, 4).Num("vy", vy, 4)
             .Box("patch", RegionPlanner.ToPixelRect(step.Region.Region)).Num("err", m.PredictionErrorPx, 1).Int("missed", m.MissedFrames)
@@ -255,6 +260,8 @@ public sealed partial class TrackingWorker
             t.Box("hit", box).Num("score", cand.Score, 3).Int("rows", cand.Rows).Num("rowW", LowestRowWidth(cand), 1)
                 .Num("hitCx", box.X + box.Width / 2.0).Num("hitTop", box.Y).Num("hitW", box.Width)
                 .Num("lostMs", frame.FrameMs - m.LastFoundMs, 1).Num("distLh", Math.Sqrt(dx * dx + dy * dy) / lh, 2).Num("marginLh", step.Margin / lh, 2);
+            if (carried is { } kept)
+                t.Bool("carried", true).Num("keptCx", kept.CentreX).Num("keptTop", kept.Top);
         }
         else
         {

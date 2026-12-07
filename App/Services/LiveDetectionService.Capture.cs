@@ -202,7 +202,7 @@ public sealed partial class LiveDetectionService
                 UpdateLateNote(arrivedAt, LateFrameWindow.IsLate(arrivedAt - frameMs));
                 if (Trace("cap", "frame") is { } frameLine)
                 {
-                    frameLine.Num("fms", frameMs).Num("raw", arrival.FrameMs).Num("delay", arrivedAt - frameMs).Bool("taken", true);
+                    frameLine.Num("fms", frameMs).Num("raw", arrival.FrameMs).Num("delay", arrivedAt - frameMs);
                     if (source is DuplicationFrameSource duplication)
                         frameLine.Num("share", duplication.LastUpdatedShare, 3).Int("skipped", duplication.TakeSkippedUpdates());
                     Emit(frameLine);
@@ -361,6 +361,14 @@ public sealed partial class LiveDetectionService
             Emit(RatesLine(line.Box("window", bounds), _services.Settings.CpuUsage).Str("capture", AppSettingsToml.CaptureMethodText(_services.Settings.CaptureMethod)).Str("trace", AppSettingsToml.TraceModeText(_trace.Mode)).Str("wall", DateTimeOffset.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)));
     }
 
+    private void ClearBlankNoteWithoutNames()
+    {
+        if (!_services.Settings.NameTrackingDisabled || !_blankNote.Active)
+            return;
+        _blankNote.Reset();
+        _queue.Submit(new IndexUpdate[] { new BlankNoteUpdate(PipelineGroup.Capture, _clock.NowMs, _index.Current.Epoch, false) });
+    }
+
     private void CheckBlankPicture(CapturedFrame frame)
     {
         var now = _clock.NowMs;
@@ -370,6 +378,8 @@ public sealed partial class LiveDetectionService
         var brightest = BrightestColourValue(frame.ScanBuffer);
         if (first)
             _services.Milestones.FrameReceived(frame.WindowWidth, frame.WindowHeight, brightest);
+        if (_services.Settings.NameTrackingDisabled)
+            return;
         if (_blankNote.Update(now, brightest))
         {
             _queue.Submit(new IndexUpdate[] { new BlankNoteUpdate(PipelineGroup.Capture, now, _index.Current.Epoch, _blankNote.Active) });

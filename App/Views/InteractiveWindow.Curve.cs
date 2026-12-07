@@ -51,8 +51,11 @@ public sealed partial class InteractiveWindow
         _dossierArea = dossier.IsEmpty
             ? Rect.Empty
             : Within(new Rect(dossier.Left / Scale - pad, dossier.Top / Scale - pad, dossier.Width / Scale + 2 * pad, (dossier.Bottom - dossier.Top) / Scale + 2 * pad), window);
+        var io = IoPx();
+        _railArea = Within(new Rect(io.RailLeft / Scale - pad, io.Top / Scale - pad, io.RailWidth / Scale + 2 * pad, (io.Bottom - io.Top) / Scale + 2 * pad), window);
         SizeHost(_listHost, _listArea);
         SizeHost(_dossierHost, _dossierArea);
+        SizeHost(_railHost, _railArea);
     }
 
     private static void SizeHost(Canvas host, Rect area)
@@ -82,7 +85,7 @@ public sealed partial class InteractiveWindow
             _stage.Children.Add(CurvedSurface());
             return;
         }
-        foreach (var (host, area) in new[] { (_listHost, _listArea), (_dossierHost, _dossierArea) })
+        foreach (var (host, area) in new[] { (_railHost, _railArea), (_listHost, _listArea), (_dossierHost, _dossierArea) })
         {
             if (area.IsEmpty)
                 continue;
@@ -109,7 +112,7 @@ public sealed partial class InteractiveWindow
             },
         };
         viewport.Children.Add(new ModelVisual3D { Content = new AmbientLight(Colors.White) });
-        foreach (var (host, area) in new[] { (_dossierHost, _dossierArea), (_listHost, _listArea) })
+        foreach (var (host, area) in new[] { (_railHost, _railArea), (_dossierHost, _dossierArea), (_listHost, _listArea) })
         {
             if (area.IsEmpty || area.Width <= 0 || area.Height <= 0)
                 continue;
@@ -181,8 +184,8 @@ public sealed partial class InteractiveWindow
             popup.PlacementTarget = box;
             return;
         }
-        var flat = box.TransformToAncestor(_listHost).TransformBounds(new Rect(0, 0, box.ActualWidth, box.ActualHeight));
-        flat.Offset(_listArea.X, _listArea.Y);
+        var flat = box.TransformToAncestor(_dossierHost).TransformBounds(new Rect(0, 0, box.ActualWidth, box.ActualHeight));
+        flat.Offset(_dossierArea.X, _dossierArea.Y);
         double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
         foreach (var corner in new[] { flat.TopLeft, flat.TopRight, flat.BottomLeft, flat.BottomRight })
         {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -12,7 +13,8 @@ using Iris.Core.Pipeline;
 
 namespace Iris.App.Services;
 
-public sealed record GameWindowSnapshot(GameWindowState State, PixelRect Bounds, int ProcessId, IntPtr Handle, uint Style = 0, PixelRect Monitor = default, WindowMode? Mode = null)
+public sealed record GameWindowSnapshot(
+    GameWindowState State, PixelRect Bounds, int ProcessId, IntPtr Handle, uint Style = 0, PixelRect Monitor = default, WindowMode? Mode = null, double? Fov = null)
 {
     public static readonly GameWindowSnapshot None = new(GameWindowState.GameNotActive, default, 0, IntPtr.Zero);
 }
@@ -144,7 +146,8 @@ public sealed class GameWindowTracker : IDisposable
         if (mode is null && readModeOnce)
             mode = ReadModeOnce(processId);
         var state = GameWindowRules.Decide(true, mode);
-        return new GameWindowSnapshot(state, window, (int)processId, foreground, style, monitor, mode);
+        var fov = _gameInfo.TryGetValue(processId, out var info) ? info.File?.Fov : null;
+        return new GameWindowSnapshot(state, window, (int)processId, foreground, style, monitor, mode, fov);
     }
 
     private bool IsGameProcess(uint processId)
@@ -191,6 +194,7 @@ public sealed class GameWindowTracker : IDisposable
 
         public string Path { get; }
         public WindowMode? Mode { get; set; }
+        public double? Fov { get; set; }
         public FileSystemWatcher? Watcher { get; set; }
 
         public void MarkChanged() => Interlocked.Exchange(ref _changedAtMs, Environment.TickCount64);
@@ -271,7 +275,9 @@ public sealed class GameWindowTracker : IDisposable
             if (AppVersion.Diagnostics)
                 _log.Write(_clock.UtcNow, $"Star Citizen display settings file: {info.AttributesPath}");
             _log.Write(_clock.UtcNow, $"Star Citizen display mode: {parsed}");
-            return Track(info, info.AttributesPath!, parsed).Mode;
+            var file = Track(info, info.AttributesPath!, parsed);
+            NoteFov(file, StarCitizenDisplaySettings.ParseFov(text));
+            return file.Mode;
         }
 
         if (info.Attempts == 1)
@@ -329,16 +335,28 @@ public sealed class GameWindowTracker : IDisposable
 
     private void Reread(ModeFile file)
     {
-        var parsed = StarCitizenDisplaySettings.ParseWindowMode(TryReadText(file.Path));
+        var text = TryReadText(file.Path);
+        var parsed = StarCitizenDisplaySettings.ParseWindowMode(text);
         if (parsed is null)
         {
             file.MarkChanged();
             return;
         }
+        NoteFov(file, StarCitizenDisplaySettings.ParseFov(text));
         if (parsed == file.Mode)
             return;
         file.Mode = parsed;
         _log.Write(_clock.UtcNow, $"Star Citizen display mode: {parsed}");
+    }
+
+    private void NoteFov(ModeFile file, double? fov)
+    {
+        if (fov == file.Fov)
+            return;
+        file.Fov = fov;
+        _log.Write(_clock.UtcNow, fov is { } degrees
+            ? string.Create(CultureInfo.InvariantCulture, $"Star Citizen field of view: {degrees:0.##} degrees vertical")
+            : "Star Citizen field of view: not in attributes.xml");
     }
 
     private static FileSystemWatcher? CreateWatcher(ModeFile file)
@@ -398,45 +416,5 @@ public sealed class GameWindowTracker : IDisposable
         {
         }
         return found;
-    }
-
-    public bool TryFindGameWindow(out PixelRect bounds)
-    {
-        Process[] processes;
-        try
-        {
-            processes = Process.GetProcessesByName(GameProcessName);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
-        {
-            bounds = default;
-            return false;
-        }
-
-        try
-        {
-            foreach (var process in processes)
-            {
-                IntPtr handle;
-                try
-                {
-                    handle = process.MainWindowHandle;
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
-                {
-                    continue;
-                }
-                if (handle != IntPtr.Zero && !NativeMethods.IsIconic(handle) && NativeMethods.TryGetWindowBounds(handle, out bounds))
-                    return true;
-            }
-        }
-        finally
-        {
-            foreach (var process in processes)
-                process.Dispose();
-        }
-
-        bounds = default;
-        return false;
     }
 }

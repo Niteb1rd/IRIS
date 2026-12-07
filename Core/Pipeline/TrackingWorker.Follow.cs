@@ -16,6 +16,7 @@ public sealed partial class TrackingWorker
     private readonly List<FollowHit> _followHits = new();
     private readonly Dictionary<int, string> _followWhy = new();
     private int _followEligible;
+    private readonly Dictionary<int, (PixelRect Window, double CentreX, double Top, double Score)?> _followMatched = new();
 
     public void Dispose()
     {
@@ -72,9 +73,36 @@ public sealed partial class TrackingWorker
         if (why is not null)
             return Refuse(why);
 
+        var match = MatchFollow(marker, t!, region, px, py, interval, settings);
+        _followMatched[marker.Id] = match;
+        if (match is not { } found)
+            return Refuse("edge");
+        var (window, centreX, top, score) = found;
+        if (!double.IsFinite(score) || score < settings.FollowMinScore)
+            return Refuse("low");
+        if (_followLast.TryGetValue(marker.Id, out var last) && score < last - settings.FollowMaxDrop)
+            return Refuse("drop");
+        var jx = centreX - (px + marker.Width / 2.0);
+        var jy = top - py;
+        if (Math.Sqrt(jx * jx + jy * jy) > settings.FollowJumpLines * marker.Height)
+            return Refuse("jump");
+        _followLast[marker.Id] = score;
+        _followRun[marker.Id] = _followRun.GetValueOrDefault(marker.Id) + 1;
+        return (window, new PixelRect(centreX - marker.Width / 2.0, top, marker.Width, marker.Height), centreX, top, score);
+
+        (PixelRect, PixelRect, double, double, double)? Refuse(string reason)
+        {
+            _followWhy[marker.Id] = reason;
+            return null;
+        }
+    }
+
+    private static (PixelRect Window, double CentreX, double Top, double Score)? MatchFollow(
+        MarkerRecord marker, FollowTemplate t, FrameRegion region, double px, double py, double interval, PipelineSettings settings)
+    {
         var speed = RegionPlanner.Speed(marker, settings);
         var m = marker.Height * settings.FollowMarginLines + speed * (double.IsFinite(interval) && interval > 0 ? interval : 0.0);
-        var tx = px + marker.Width / 2.0 + t!.OffX;
+        var tx = px + marker.Width / 2.0 + t.OffX;
         var ty = py + t.OffY;
         var rr = region.Region;
         var x0 = Math.Max(rr.X, (int)Math.Floor(tx - m));
@@ -82,7 +110,7 @@ public sealed partial class TrackingWorker
         var x1 = Math.Min(rr.X + rr.Width, (int)Math.Ceiling(tx + t.Grey.Cols + m));
         var y1 = Math.Min(rr.Y + rr.Height, (int)Math.Ceiling(ty + t.Grey.Rows + m));
         if (x1 - x0 < t.Grey.Cols + 2 || y1 - y0 < t.Grey.Rows + 2)
-            return Refuse("edge");
+            return null;
 
         double score;
         Point loc;
@@ -100,31 +128,35 @@ public sealed partial class TrackingWorker
                 sy = Vertex(res.At<float>(loc.Y - 1, loc.X), score, res.At<float>(loc.Y + 1, loc.X));
         }
 
-        if (!double.IsFinite(score) || score < settings.FollowMinScore)
-            return Refuse("low");
-        if (_followLast.TryGetValue(marker.Id, out var last) && score < last - settings.FollowMaxDrop)
-            return Refuse("drop");
         var centreX = x0 + loc.X + sx - t.OffX;
         var top = y0 + loc.Y + sy - t.OffY;
-        var jx = centreX - (px + marker.Width / 2.0);
-        var jy = top - py;
-        if (Math.Sqrt(jx * jx + jy * jy) > settings.FollowJumpLines * marker.Height)
-            return Refuse("jump");
-        _followLast[marker.Id] = score;
-        _followRun[marker.Id] = _followRun.GetValueOrDefault(marker.Id) + 1;
-        return (new PixelRect(x0, y0, x1 - x0, y1 - y0), new PixelRect(centreX - marker.Width / 2.0, top, marker.Width, marker.Height), centreX, top, score);
-
-        (PixelRect, PixelRect, double, double, double)? Refuse(string reason)
-        {
-            _followWhy[marker.Id] = reason;
-            return null;
-        }
+        return (new PixelRect(x0, y0, x1 - x0, y1 - y0), centreX, top, score);
 
         static double Vertex(double a, double b, double c)
         {
             var d = a - 2.0 * b + c;
             return d < 0 ? Math.Clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0.0;
         }
+    }
+
+    private (double CentreX, double Top)? CarriedPlace(MarkerRecord marker, FrameRegion region, double px, double py, double finderCx, double finderTop, double frameMs,
+        double interval, bool near, PipelineSettings settings)
+    {
+        if (!(settings.FollowCarryLines > 0) || settings.FollowEvery <= 1 || near || !_follows.TryGetValue(marker.Id, out var t) || frameMs - t.CutMs > settings.FollowMaxAgeMs)
+            return null;
+        var match = _followMatched.TryGetValue(marker.Id, out var ran) ? ran : MatchFollow(marker, t, region, px, py, interval, settings);
+        if (match is not { } found || !double.IsFinite(found.Score) || found.Score < settings.FollowMinScore
+            || !Carries(found.CentreX, found.Top, finderCx, finderTop, marker.Height, settings))
+            return null;
+        var k = settings.FollowCarryPull;
+        return (found.CentreX + k * (finderCx - found.CentreX), found.Top + k * (finderTop - found.Top));
+    }
+
+    public static bool Carries(double followCx, double followTop, double finderCx, double finderTop, double lineHeight, PipelineSettings settings)
+    {
+        var dx = followCx - finderCx;
+        var dy = followTop - finderTop;
+        return settings.FollowCarryLines > 0 && Math.Sqrt(dx * dx + dy * dy) <= settings.FollowCarryLines * Math.Max(1.0, lineHeight);
     }
 
     private void CutFollow(MarkerRecord record, FrameRegion region, double frameMs, PixelRect? box = null)
@@ -189,13 +221,13 @@ public sealed partial class TrackingWorker
         var dx = cx - (input.PredictedX + m.Width / 2.0);
         var dy = top - input.PredictedY;
         t.Int("seq", frame.Sequence).Num("fms", frame.FrameMs).Int("mid", m.Id).Str("st", m.Status.ToString()).Str("name", m.Name)
-            .Bool("lost", input.Lost).Bool("crowded", false).Str("region", regionKind.ToString())
+            .Bool("lost", input.Lost).Str("region", regionKind.ToString())
             .Box("line", m.Line).Num("lineMs", m.LineMs).Num("lastFound", m.LastFoundMs)
             .Num("px", input.PredictedX).Num("py", input.PredictedY).Num("margin", input.Margin).Num("vx", vx, 4).Num("vy", vy, 4)
-            .Box("patch", input.Window).Int("lines", 0).Num("err", m.PredictionErrorPx, 1).Int("missed", m.MissedFrames)
+            .Box("patch", input.Window).Num("err", m.PredictionErrorPx, 1).Int("missed", m.MissedFrames)
             .Str("nameEv", "Follow").Num("bg", background ?? double.NaN, 0).Num("zncc", score, 3);
         t.Array("cands").EndArray();
-        t.Box("hit", box).Bool("partial", false).Bool("union", false).Num("hitCx", cx).Num("hitTop", top).Num("hitW", m.Width)
+        t.Box("hit", box).Num("hitCx", cx).Num("hitTop", top).Num("hitW", m.Width)
             .Num("jump", Math.Sqrt((cx - m.CentreX) * (cx - m.CentreX) + (top - m.Top) * (top - m.Top)), 1)
             .Num("lostMs", frame.FrameMs - m.LastFoundMs, 1).Num("distLh", Math.Sqrt(dx * dx + dy * dy) / lh, 2).Num("marginLh", input.Margin / lh, 2);
         Trace!.Write(t.Text());

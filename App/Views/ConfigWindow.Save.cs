@@ -91,6 +91,13 @@ public partial class ConfigWindow
             return false;
         }
 
+        if (scope != SaveScope.ListsOnly && !ValidateTimedSeconds())
+        {
+            Tabs.SelectedItem = SettingsTab;
+            MessageBox.Show(this, "Not saved: Activate IRIS for X Seconds: " + AppSettings.TimedOverlaySecondsError, "IRIS", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
         var listsSaved = false;
         var settingsSaved = false;
         var keptBroken = new List<string>();

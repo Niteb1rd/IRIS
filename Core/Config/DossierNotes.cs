@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Iris.Core.Config;
 
@@ -90,7 +91,7 @@ public sealed class DossierNotes
                 }
                 else if (line[0] == LinePrefix && handle is not null)
                 {
-                    lines.Add(line.Length >= 2 && line[1] == ' ' ? line.Substring(2) : line.Substring(1));
+                    lines.Add(RealRenameDate(line.Length >= 2 && line[1] == ' ' ? line.Substring(2) : line.Substring(1)));
                 }
                 else
                 {
@@ -101,6 +102,29 @@ public sealed class DossierNotes
             Finish();
         }
     }
+
+    private static readonly Regex RenameDate = new(@"^(Handle name changed from \S+ to \S+ seen on )(\d{4})(-\d{2}-\d{2} \d{2}:\d{2}\.)$",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    public const int UniverseYearFloor = 2900;
+
+    public static string RenameLine(string oldHandle, string newHandle, DateTimeOffset localNow) =>
+        $"Handle name changed from {oldHandle} to {newHandle} seen on {DateText.Stamp(localNow, DateFormat.RealLife)}.";
+
+    public static string ShownText(string text, DateFormat format) =>
+        format == DateFormat.StarCitizen ? ShiftRenameYears(text, year => year < UniverseYearFloor ? year + DateText.UniverseYearOffset : year) : text;
+
+    public static string StoredText(string text, DateFormat format) =>
+        format == DateFormat.StarCitizen ? ShiftRenameYears(text.ReplaceLineEndings("\n"), ToRealYear) : text;
+
+    private static string RealRenameDate(string line) => ShiftRenameYears(line, ToRealYear);
+
+    private static int ToRealYear(int year) => year >= UniverseYearFloor ? year - DateText.UniverseYearOffset : year;
+
+    private static string ShiftRenameYears(string text, Func<int, int> shift) =>
+        text.Contains("Handle name changed from", StringComparison.Ordinal)
+            ? RenameDate.Replace(text, m => m.Groups[1].Value + shift(int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)).ToString("D4", CultureInfo.InvariantCulture) + m.Groups[3].Value)
+            : text;
 
     public string Serialize()
     {
@@ -149,16 +173,16 @@ public sealed class DossierNotes
             return _notes.Select(n => n.Handle).ToList();
     }
 
-    public string? PanelText(string handle)
+    public string? PanelText(string handle, DateFormat format)
     {
         lock (_gate)
         {
             var note = _notes.FirstOrDefault(n => string.Equals(n.Handle, handle, StringComparison.OrdinalIgnoreCase));
-            return note is null ? null : note.Text.Replace('\n', ' ');
+            return note is null ? null : ShownText(note.Text, format).Replace('\n', ' ');
         }
     }
 
-    public (DossierNote? Note, bool Changed) Link(string handle, string? citizenRecord, DateTimeOffset localNow, DateFormat format)
+    public (DossierNote? Note, bool Changed) Link(string handle, string? citizenRecord, DateTimeOffset localNow)
     {
         lock (_gate)
         {
@@ -169,7 +193,7 @@ public sealed class DossierNotes
             var note = _notes[index];
             if (record is not null && !string.Equals(note.Handle, handle, StringComparison.OrdinalIgnoreCase))
             {
-                var line = $"Handle name changed from {note.Handle} to {handle} seen on {DateText.Stamp(localNow, format)}.";
+                var line = RenameLine(note.Handle, handle, localNow);
                 note = note with { Handle = handle, Text = note.Text + "\n" + line, Updated = localNow.ToUniversalTime() };
                 _notes[index] = note;
                 return (note, true);

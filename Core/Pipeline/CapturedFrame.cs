@@ -28,6 +28,30 @@ public sealed class FrameRegion
     public Rect Region { get; }
 
     public Mat Image { get; }
+
+    private FrameRegion(FrameRegion whole, Rect region, Mat image)
+    {
+        Requester = whole.Requester;
+        Kind = whole.Kind;
+        MarkerId = whole.MarkerId;
+        Tag = whole.Tag;
+        OneTime = whole.OneTime;
+        Region = region;
+        Image = image;
+    }
+
+    public FrameRegion? Part(Rect window)
+    {
+        var inside = Region.Intersect(window);
+        if (inside.Width <= 0 || inside.Height <= 0 || Image.Empty())
+            return null;
+        if (inside == Region)
+            return this;
+        var local = new Rect(inside.X - Region.X, inside.Y - Region.Y, inside.Width, inside.Height);
+        if (local.Right > Image.Cols || local.Bottom > Image.Rows)
+            return null;
+        return new FrameRegion(this, inside, Image.SubMat(local));
+    }
 }
 
 public enum ScanReadState
@@ -171,7 +195,6 @@ public sealed class FrameHub : IDisposable
     private CapturedFrame? _newest;
     private CapturedFrame? _newestReads;
     private CapturedFrame? _newestScan;
-    private CapturedFrame? _newestMining;
     private long _sequence;
     private bool _disposed;
 
@@ -222,7 +245,6 @@ public sealed class FrameHub : IDisposable
         CapturedFrame? droppedNewest;
         CapturedFrame? droppedReads = null;
         CapturedFrame? droppedScan = null;
-        CapturedFrame? droppedMining = null;
         long sequence;
         lock (_gate)
         {
@@ -244,19 +266,11 @@ public sealed class FrameHub : IDisposable
                 droppedScan = _newestScan;
                 _newestScan = frame;
             }
-
-            if (frame.HasOneTimeFor(PipelineGroup.Mining))
-            {
-                frame.TryRetain();
-                droppedMining = _newestMining;
-                _newestMining = frame;
-            }
         }
 
         droppedNewest?.Release();
         droppedReads?.Release();
         droppedScan?.Release();
-        droppedMining?.Release();
         frame.Release();
         return sequence;
     }
@@ -275,7 +289,6 @@ public sealed class FrameHub : IDisposable
             {
                 PipelineGroup.Reads => _newestReads,
                 PipelineGroup.Scan => _newestScan,
-                PipelineGroup.Mining => _newestMining,
                 _ => _newest,
             };
             return frame is not null && frame.TryRetain() ? frame : null;
@@ -287,20 +300,17 @@ public sealed class FrameHub : IDisposable
         CapturedFrame? a;
         CapturedFrame? b;
         CapturedFrame? c;
-        CapturedFrame? d;
         lock (_gate)
         {
             a = _newest;
             b = _newestReads;
             c = _newestScan;
-            d = _newestMining;
-            _newest = _newestReads = _newestScan = _newestMining = null;
+            _newest = _newestReads = _newestScan = null;
         }
 
         a?.Release();
         b?.Release();
         c?.Release();
-        d?.Release();
     }
 
     public void Dispose()
@@ -311,7 +321,7 @@ public sealed class FrameHub : IDisposable
                 return;
             _disposed = true;
             _free.Clear();
-            _newest = _newestReads = _newestScan = _newestMining = null;
+            _newest = _newestReads = _newestScan = null;
         }
 
         foreach (var frame in _all)

@@ -1,9 +1,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows.Threading;
+using Iris.Core;
 using Iris.Core.Config;
 using Iris.Core.Lookup;
 using Iris.Core.Detection;
@@ -65,8 +67,10 @@ public sealed partial class LiveDetectionService
     private void Notify(IndexSnapshot snapshot)
     {
         var at = _clock.NowMs;
-        var model = IndexModel.ModelAt(snapshot, at, _pipe, _live, _lastShown, _services.Settings.TrackingLossDisplaySeconds * 1000.0,
-            diagnostic: _services.IsDiagnosticViewOn);
+        var settings = _services.Settings;
+        var model = IndexModel.ModelAt(snapshot, at, _pipe, _live, _lastShown, settings.TrackingLossDisplaySeconds * 1000.0,
+            diagnostic: _services.IsDiagnosticViewOn, brackets: !settings.NameBracketsDisabled, panel: !settings.InfoPanelDisabled);
+        _services.Notifications.Feed(model.Brackets, snapshot.Mining, at);
         var stalled = at - _lastIndexPublishMs > IndexModel.FreshnessLimitMs(snapshot, _pipe);
         _lastIndexPublishMs = at;
         var last = _lastShown;
@@ -399,7 +403,7 @@ public sealed partial class LiveDetectionService
 
                 if (worker is null)
                 {
-                    miningReader ??= new MiningSignalReader(_mining);
+                    miningReader ??= NewMiningReader("scan");
                     worker = new ScanWorker(Rated(usage), _queue, _clock, _stats, DiagnosticLog, _services.Clock)
                     {
                         Trace = _trace, Mining = miningReader, MiningTables = _miningTables, MiningLocked = OnMiningLocked,
@@ -431,7 +435,10 @@ public sealed partial class LiveDetectionService
                 }
 
                 var now = _clock.NowMs;
+                var settings = _services.Settings;
                 worker.MiningEnabled = MiningEnabled;
+                worker.NamesEnabled = !settings.NameTrackingDisabled;
+                worker.MiningBoundary = (settings.MiningBoundaryTopPx, settings.MiningBoundaryBottomPx, settings.MiningBoundaryWidthPx);
                 if (rate.TryTick(now, out _))
                     worker.Prepare(_index.Current, env, now);
                 if (worker.HasPending && _frames.TakeNewestWith(PipelineGroup.Scan) is { } frame)
@@ -468,6 +475,8 @@ public sealed partial class LiveDetectionService
         var rate = new RateClock(rateHz);
         MiningSignalReader? reader = null;
         MiningWorker? worker = null;
+        ThreadCpuMeter? cpu = null;
+        var cpuSinceMs = double.NaN;
         try
         {
             RunWorker("mining", PipelineGroup.Mining, () =>
@@ -480,23 +489,24 @@ public sealed partial class LiveDetectionService
                     return;
                 }
 
-                reader ??= new MiningSignalReader(_mining);
-                worker ??= new MiningWorker(_mining, _pipe, reader, _miningTables, _queue, _clock, _stats)
+                reader ??= NewMiningReader("mining");
+                worker ??= new MiningWorker(_mining, reader, _miningTables, _queue, _clock, _stats)
                 {
                     Trace = _trace, Changed = OnMiningChanged, KeepCrop = AppVersion.Diagnostics ? KeepMiningCrop : null,
-                    KeepTableCrop = AppVersion.Diagnostics ? KeepTableCrop : null, KeepLoss = AppVersion.Diagnostics ? KeepLossGroup : null,
+                    KeepLoss = AppVersion.Diagnostics ? KeepLossGroup : null,
                 };
                 var wantedHz = MiningLockHz(_index.Current);
-                if (Math.Abs(wantedHz - rateHz) >= MiningRateStepHz)
+                if (Math.Abs(wantedHz - rateHz) >= _mining.LockRateStepHz)
                 {
                     rateHz = wantedHz;
                     rate = new RateClock(rateHz);
                 }
 
+                worker.GameFovDegrees = _overlay.GameFovDegrees;
                 var now = _clock.NowMs;
                 if (rate.TryTick(now, out _))
                     worker.Prepare(_index.Current, env, now, MiningEnabled);
-                if (worker.HasPending && _frames.TakeNewestWith(PipelineGroup.Mining) is { } frame)
+                if (worker.HasPending && _frames.TakeNewest() is { } frame)
                 {
                     try
                     {
@@ -509,19 +519,66 @@ public sealed partial class LiveDetectionService
                     }
                 }
 
+                cpuSinceMs = TraceMiningCpu(worker, ref cpu, cpuSinceMs);
                 subscription.Wait(WaitMs(rate, _clock.NowMs));
             });
         }
         finally
         {
+            cpu?.Dispose();
             worker?.Dispose();
             reader?.Dispose();
         }
     }
 
-    private double MiningLockHz(IndexSnapshot snapshot) => Math.Max(_mining.LockHz, 1000.0 / snapshot.NominalFrameIntervalMs);
+    private MiningSignalReader NewMiningReader(string thread)
+    {
+        (FinderFile File, QuantCalibration Calibration)? finder = null;
+        MiningBoxReader? reader = null;
+        try
+        {
+            finder = ShippedModels.LoadMiningFinder();
+            reader = new MiningBoxReader(ShippedModels.LoadMiningReader());
+            DiagnosticLog?.Write(_services.Clock.UtcNow,
+                $"Mining: finder {ShippedModels.MiningFinderName} and box reader {ShippedModels.MiningReaderName} loaded on the {thread} thread (reader {reader.Arithmetic})");
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException or FormatException or System.Text.Json.JsonException)
+        {
+            _services.Log.Write(_services.Clock.UtcNow,
+                $"Mining: {(finder is null ? ShippedModels.MiningFinderName : ShippedModels.MiningReaderName)} not loaded on the {thread} thread, no mining labels: {ex.Message}");
+        }
 
-    private const double MiningRateStepHz = 5.0;
+        return new MiningSignalReader(_mining, finder, reader) { Failed = part => OnMiningPartFailed(thread, part) };
+    }
+
+    private void OnMiningPartFailed(string thread, string part) =>
+        _services.Log.Write(_services.Clock.UtcNow,
+            $"Mining: {(part == "finder" ? ShippedModels.MiningFinderName : ShippedModels.MiningReaderName)} failed on the {thread} thread and was turned off, no mining labels");
+
+    private double TraceMiningCpu(MiningWorker worker, ref ThreadCpuMeter? cpu, double sinceMs)
+    {
+        if (_trace is not { Enabled: true } trace || !trace.Takes("mng", "cpu"))
+            return double.NaN;
+        var now = _clock.NowMs;
+        if (double.IsNaN(sinceMs))
+        {
+            cpu ??= ThreadCpuMeter.ForCurrentThread();
+            cpu?.TakeDeltaMs();
+            worker.TakeWork();
+            return now;
+        }
+
+        if (now - sinceMs < _mining.CpuTraceMs)
+            return sinceMs;
+        var cpuMs = cpu?.TakeDeltaMs() ?? double.NaN;
+        var (looks, reads, finderMs, readMs) = worker.TakeWork();
+        if (looks > 0 && trace.Line(now, "mng", "cpu") is { } line)
+            trace.Write(line.Num("spanMs", now - sinceMs, 0).Num("cpuMs", cpuMs, 1).Num("share", cpuMs / (now - sinceMs) * 100.0, 2).Int("looks", looks)
+                .Int("reads", reads).Num("fndMs", finderMs / looks, 2).Num("rdMs", reads > 0 ? readMs / reads : double.NaN, 2).Text());
+        return now;
+    }
+
+    private double MiningLockHz(IndexSnapshot snapshot) => Math.Max(_mining.LockHz, 1000.0 / snapshot.NominalFrameIntervalMs);
 
     private void OnMiningLocked(SignalRead read, string? label)
     {

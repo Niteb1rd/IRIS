@@ -7,7 +7,7 @@ namespace Iris.Core.Pipeline;
 
 public sealed partial class ScanWorker : IDisposable
 {
-    private sealed record PendingTick(long Tag, bool Paused = false);
+    private sealed record PendingTick(long Tag, bool Paused = false, PixelRect? Scan = null, PixelRect? Mining = null);
 
     private PipelineSettings _settings;
     private readonly PipelineStats? _stats;
@@ -48,6 +48,8 @@ public sealed partial class ScanWorker : IDisposable
 
     public bool HasPending => _pending is not null;
 
+    public bool NamesEnabled { get; set; } = true;
+
     public bool Accepts(CapturedFrame frame)
     {
         if (_pending is not { } pending)
@@ -77,13 +79,21 @@ public sealed partial class ScanWorker : IDisposable
 
         var area = new PixelRect(env.Geometry.Capture.X, env.Geometry.Capture.Y, env.Geometry.Capture.Width, env.Geometry.Capture.Height);
         var paused = Undecided(snapshot, stamp) >= _settings.BirthPauseUndecided;
-        if (!paused)
-            updates.Add(new RequestUpdate(
-                PipelineGroup.Scan, madeFrom, epoch, 0, new RequestSpec(PipelineGroup.Scan, RequestKind.ScanArea, area, _tick, madeFrom, nowMs, expires, true)));
-        else
+        if (paused)
             _stats?.AddScanPaused();
+        var scanArea = paused || !NamesEnabled ? (PixelRect?)null : area;
+        var miningArea = MiningSearchArea(snapshot, env);
+        if (Union(scanArea, miningArea) is { } copied)
+            updates.Add(new RequestUpdate(
+                PipelineGroup.Scan, madeFrom, epoch, 0, new RequestSpec(PipelineGroup.Scan, RequestKind.ScanArea, copied, _tick, madeFrom, nowMs, expires, true)));
         foreach (var marker in snapshot.Markers)
         {
+            if (!NamesEnabled)
+            {
+                updates.Add(new EndUpdate(PipelineGroup.Scan, stamp, epoch, marker.Id, EndReason.NameTrackingOff));
+                continue;
+            }
+
             if ((RegionPlanner.Crop(marker, target, marker.Height * _settings.CheckMarginLines, width, height, _settings)
                  ?? RegionPlanner.Crop(AtLastLine(marker, target), target, marker.Height * _settings.CheckMarginLines, width, height, _settings)) is not { } crop)
                 continue;
@@ -92,9 +102,19 @@ public sealed partial class ScanWorker : IDisposable
                 new RequestSpec(PipelineGroup.Scan, RequestKind.CheckCrop, RegionPlanner.ToPixelRect(crop), _tick, madeFrom, nowMs, expires, true)));
         }
 
-        RequestMiningSearch(snapshot, env, madeFrom, nowMs, expires, updates);
-        _pending = new PendingTick(_tick, paused);
+        _pending = updates.OfType<RequestUpdate>().Any() ? new PendingTick(_tick, paused, scanArea, miningArea) : null;
         UpdateTiming.Send(_sink, updates, _clock, workStartMs, snapshot.NewFrameMs);
+    }
+
+    private static PixelRect? Union(PixelRect? a, PixelRect? b)
+    {
+        if (a is not { } first)
+            return b;
+        if (b is not { } second)
+            return first;
+        var left = Math.Min(first.X, second.X);
+        var top = Math.Min(first.Y, second.Y);
+        return new PixelRect(left, top, Math.Max(first.Right, second.Right) - left, Math.Max(first.Bottom, second.Bottom) - top);
     }
 
     private int Undecided(IndexSnapshot snapshot, double atMs)
@@ -183,36 +203,48 @@ public sealed partial class ScanWorker : IDisposable
         var updates = new List<IndexUpdate>();
         _frameSeq = frame.Sequence;
 
-        FrameRegion? scan = null;
-        FrameRegion? mining = null;
+        FrameRegion? copied = null;
         var checks = new List<FrameRegion>();
         foreach (var region in frame.Regions)
         {
             if (region.Requester != PipelineGroup.Scan || region.Tag != pending.Tag || !region.OneTime)
                 continue;
             if (region.Kind == RequestKind.ScanArea)
-                scan = region;
+                copied = region;
             else if (region.Kind == RequestKind.CheckCrop)
                 checks.Add(region);
-            else if (region.Kind == RequestKind.MiningSearch)
-                mining = region;
         }
 
-        if (mining is not null)
-            SearchMining(snapshot, mining, frame, updates);
-
-        if (scan is not null && !frame.WaitForScan(_settings.ScanReadWaitMs))
+        if (copied is not null && !frame.WaitForScan(_settings.ScanReadWaitMs))
         {
             _stats?.AddScanUnavailable();
-            scan = null;
+            copied = null;
         }
 
-        var busyFromMs = _clock.NowMs;
-        var shrunk = scan is not null && ScanShrunk(snapshot, frameMs);
-        if (scan is not null)
-            ScanByFinder(snapshot, frame, scan, env, pending.Tag, shrunk, updates);
-        else if (Trace.Line(_clock.NowMs, "scn", "scan") is { } none)
-            Trace!.Write(none.Int("seq", frame.Sequence).Num("fms", frameMs).Int("tick", pending.Tag).Bool("noScanArea", true).Bool("paused", pending.Paused).Text());
+        var scan = copied is null || pending.Scan is not { } scanArea ? null
+            : pending.Mining is null ? copied : copied.Part(RegionPlanner.ToWindowRect(scanArea, env.WindowWidth, env.WindowHeight));
+        var mining = copied is null || pending.Mining is not { } miningArea ? null
+            : pending.Scan is null ? copied : copied.Part(RegionPlanner.ToWindowRect(miningArea, env.WindowWidth, env.WindowHeight));
+        double busyFromMs;
+        try
+        {
+            if (mining is not null)
+                SearchMining(snapshot, mining, frame, updates);
+
+            busyFromMs = _clock.NowMs;
+            var shrunk = scan is not null && ScanShrunk(snapshot, frameMs);
+            if (scan is not null)
+                ScanByFinder(snapshot, frame, scan, env, pending.Tag, shrunk, updates);
+            else if (Trace.Line(_clock.NowMs, "scn", "scan") is { } none)
+                Trace!.Write(none.Int("seq", frame.Sequence).Num("fms", frameMs).Int("tick", pending.Tag).Bool("noScanArea", true).Bool("paused", pending.Paused).Text());
+        }
+        finally
+        {
+            if (scan is not null && !ReferenceEquals(scan, copied))
+                scan.Image.Dispose();
+            if (mining is not null && !ReferenceEquals(mining, copied))
+                mining.Image.Dispose();
+        }
 
         var claimed = new List<PixelRect>();
         var checksStarted = Stopwatch.GetTimestamp();

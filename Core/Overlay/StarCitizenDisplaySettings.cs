@@ -16,6 +16,12 @@ public static class StarCitizenDisplaySettings
 
     public const string AttributeName = "WindowMode";
 
+    public const string FovAttributeName = "FOV";
+
+    public const double MinFovDegrees = 20.0;
+
+    public const double MaxFovDegrees = 150.0;
+
     private const string ClientFolder = "client";
     private const string PreferredProfileFolder = "0";
 
@@ -52,10 +58,37 @@ public static class StarCitizenDisplaySettings
         return best;
     }
 
+    public static double? ParseFov(string? xmlText)
+    {
+        if (!TryFindAttribute(xmlText, FovAttributeName, out var found) || found is null)
+            return null;
+        return double.TryParse(found.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var degrees) && degrees is >= MinFovDegrees and <= MaxFovDegrees
+            ? degrees
+            : null;
+    }
+
     public static WindowMode? ParseWindowMode(string? xmlText)
     {
-        if (string.IsNullOrWhiteSpace(xmlText))
+        if (!TryFindAttribute(xmlText, AttributeName, out var value))
             return null;
+        if (value is null)
+            return WindowMode.Windowed;
+        if (!int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
+            return null;
+        return number switch
+        {
+            0 => WindowMode.Windowed,
+            1 => WindowMode.Borderless,
+            2 => WindowMode.Fullscreen,
+            _ => null,
+        };
+    }
+
+    private static bool TryFindAttribute(string? xmlText, string name, out string? value)
+    {
+        value = null;
+        if (string.IsNullOrWhiteSpace(xmlText))
+            return false;
 
         var settings = new XmlReaderSettings
         {
@@ -72,27 +105,16 @@ public static class StarCitizenDisplaySettings
             using var reader = XmlReader.Create(text, settings);
             while (reader.Read())
             {
-                if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "Attr")
+                if (reader.NodeType != XmlNodeType.Element || reader.LocalName != "Attr" || reader.GetAttribute("name") != name)
                     continue;
-                if (reader.GetAttribute("name") != AttributeName)
-                    continue;
-
-                var value = reader.GetAttribute("value");
-                if (value is null || !int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
-                    return null;
-                return number switch
-                {
-                    0 => WindowMode.Windowed,
-                    1 => WindowMode.Borderless,
-                    2 => WindowMode.Fullscreen,
-                    _ => null,
-                };
+                value = reader.GetAttribute("value");
+                return value is not null;
             }
-            return WindowMode.Windowed;
+            return true;
         }
         catch (Exception ex) when (ex is XmlException or InvalidOperationException or ArgumentException)
         {
-            return null;
+            return false;
         }
     }
 }

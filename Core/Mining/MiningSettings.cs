@@ -12,95 +12,105 @@ public sealed record MiningSettings
 
     public int ChangeReads { get; init; } = 2;
 
-    public double ClearDigitMargin { get; init; } = 0.08;
+    public double PixelMinMarginNats { get; init; } = 3.0;
 
-    public double ConfidentMargin { get; init; } = 0.08;
+    public int MaxDigits { get; init; } = 7;
 
-    public double SnapChoiceMargin { get; init; } = 0.08;
+    public double FinderTau { get; init; } = 0.5;
 
-    public int AverageFrames { get; init; } = 4;
+    public double SearchLeft { get; init; } = 0.0;
 
-    public int FuseReads { get; init; } = 5;
+    public double SearchRight { get; init; } = 1.0;
 
-    public int GeometryReads { get; init; } = 5;
+    public double SearchTop { get; init; } = 0.0;
 
-    public int GeometryMinReads { get; init; } = 3;
+    public double SearchBottom { get; init; } = 1.0;
 
-    public double GeometryChangePx { get; init; } = 1.0;
+    public double TrackWidth { get; init; } = 640.0;
 
-    public double LabelSizeChangePx { get; init; } = 2.0;
+    public double TrackHeight { get; init; } = 320.0;
 
-    public double LabelSizeChangeShare { get; init; } = 0.15;
+    public double ReadHz { get; init; } = 30.0;
 
-    public double LineHeightAt1440 { get; init; } = 12.0;
+    public double ReadDueShare { get; init; } = 0.8;
 
-    public double RowCentreY { get; init; } = 472.0;
+    public double LockRateStepHz { get; init; } = 5.0;
 
-    public double SearchAboveLines { get; init; } = 4.0;
+    public double CpuTraceMs { get; init; } = 1000.0;
 
-    public double SearchBelowLines { get; init; } = 11.0;
+    public double ReadPadLeftLines { get; init; } = 0.0;
 
-    public double RowSearchHalfLines { get; init; } = 4.0;
+    public double PoseMinCutoffHz { get; init; } = 1.0;
 
-    public int PinHeightMin { get; init; } = 13;
+    public double PoseBeta { get; init; } = 0.01;
 
-    public int PinHeightMax { get; init; } = 26;
+    public double PoseSizeMinCutoffHz { get; init; } = 0.5;
 
-    public double PinMinScore { get; init; } = 0.7;
+    public double PoseSizeBeta { get; init; } = 0.02;
 
-    public double PinDigitRatio { get; init; } = 0.5;
+    public double PoseResetMs { get; init; } = 300.0;
 
-    public double SmallRowLines { get; init; } = 0.75;
+    public int InkRefLooks { get; init; } = 10;
 
-    public double LockAboveLines { get; init; } = 1.5;
+    public double InkLengthChangeShare { get; init; } = 0.08;
 
-    public double LockBelowLines { get; init; } = 2.5;
+    public double InkMinContrast { get; init; } = 40.0;
 
-    public double LeftLines { get; init; } = 6.0;
+    public double InkWeightMinShare { get; init; } = 0.6;
 
-    public double RightLines { get; init; } = 11.0;
+    public double InkWeightMaxShare { get; init; } = 1.6;
 
-    public double CentreOffsetLines { get; init; } = 0.4;
+    public double InkMaxShiftLines { get; init; } = 0.5;
 
-    public double CentreToleranceLines { get; init; } = 1.0;
+    public double LabelSizeHoldShare { get; init; } = 0.20;
 
-    public double MinDigitScore { get; init; } = 0.55;
+    public int LabelSizeSettleLooks { get; init; } = 10;
 
-    public double TieMargin { get; init; } = 0.08;
+    public int LabelSizeMedianLooks { get; init; } = 3;
 
-    public double SplitWidthLines { get; init; } = 0.8;
+    public int LabelSizeBeyondLooks { get; init; } = 2;
 
-    public double SplitWholeMaxLines { get; init; } = 1.05;
+    public double LabelGlideMs { get; init; } = 150.0;
 
-    public double CondensedMinRed { get; init; } = 150;
+    public double LabelSnapHoldPx { get; init; } = 0.75;
 
-    public double CondensedGreenShare { get; init; } = 0.7;
+    public double HudElevationDegrees { get; init; } = 18.25;
 
-    public double CondensedBlueShare { get; init; } = 0.4;
+    public double FovGlideMs { get; init; } = 1000.0;
 
-    public double CondensedNarrowShare { get; init; } = 0.52;
+    public double DefaultFovDegrees { get; init; } = 70.0;
 
-    public double CondensedOneShare { get; init; } = 0.5;
+    public double LabelDeadBandPx { get; init; } = 3.0;
 
-    public double CondensedPairShare { get; init; } = 0.6;
+    public int LabelMedianLooks { get; init; } = 3;
 
-    public double CondensedPitchShare { get; init; } = 0.55;
+    public double LabelDriftMs { get; init; } = 300.0;
 
-    public double CondensedCellLines { get; init; } = 0.45;
+    public double LabelSlowFitMs { get; init; } = 150.0;
 
-    public int CondensedMinInkPixels { get; init; } = 4;
+    public int LabelFastLooks { get; init; } = 4;
 
-    public double CondensedShapeMinShare { get; init; } = 0.35;
+    public double LabelFastMinSpeed { get; init; } = 0.1;
 
-    public double CondensedShapeMaxShare { get; init; } = 0.8;
+    public double LabelFastHoldMs { get; init; } = 30.0;
 
-    public double CondensedMaxShapeLines { get; init; } = 2.6;
+    public double LabelLeadMaxMs { get; init; } = 100.0;
 
-    public double CondensedCutReach { get; init; } = 0.2;
+    public double LabelLeadMaxLines { get; init; } = 8.0;
 
-    public double MinInkThreshold { get; init; } = 12.0;
+    public double MinDigitPx { get; init; } = 4.0;
 
-    public double LabelGapLines { get; init; } = 0.6;
+    public double TrackGateLines { get; init; } = 8.0;
+
+    public double TrackGateGrowPxPerMs { get; init; } = 3.0;
+
+    public double LabelFitMaxLines { get; init; } = 1.0;
+
+    public double TrackSizeRatio { get; init; } = 1.6;
+
+    public double TrackRequestMs { get; init; } = 250.0;
+
+    public double LabelGapLines { get; init; } = 1.2;
 
     public double LabelPadXLines { get; init; } = 0.5;
 
@@ -117,10 +127,6 @@ public sealed record MiningSettings
     public double MinContrast { get; init; } = 3.0;
 
     public int KeptCropsPerRun { get; init; } = 2000;
-
-    public double TableCropCooldownMs { get; init; } = 10000.0;
-
-    public int TableCropsPerRun { get; init; } = 300;
 
     public int LossStreakReads { get; init; } = 3;
 

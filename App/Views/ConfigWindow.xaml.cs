@@ -45,11 +45,9 @@ public partial class ConfigWindow : Window, IImportHost
     private bool _saving;
     private bool _isClosed;
 
-    private bool _testStoppedByUser;
     private bool _visibleInCaptureStored;
     private bool _hideBorderStored;
 
-    private bool _loadingWidths;
 
     private bool _ready;
 
@@ -83,21 +81,8 @@ public partial class ConfigWindow : Window, IImportHost
         InitializeComponent();
         AppTheme.Attach(this);
 
-        ConfigureSlider(PanelWidthSlider, AppSettings.PanelWidthPercentMin, AppSettings.PanelWidthPercentMax);
-        ConfigureSlider(DossierWidthSlider, AppSettings.DossierWidthPercentMin, AppSettings.DossierWidthPercentMax);
-        ConfigureSlider(PanelTextSizeSlider, AppSettings.PanelTextSizeMin, AppSettings.PanelTextSizeMax);
-        ConfigureSlider(MiningZoomSlider, AppSettings.MiningLabelZoomPercentMin, AppSettings.MiningLabelZoomPercentMax);
-        ConfigureSlider(SoundVolumeSlider, AppSettings.SoundVolumePercentMin, AppSettings.SoundVolumePercentMax);
-        ConfigureSlider(PanelRightGapSlider, AppSettings.PanelRightGapPercentMin, AppSettings.PanelRightGapPercentMax);
-        ConfigureSlider(PanelVerticalGapSlider, AppSettings.PanelVerticalGapPercentMin, AppSettings.PanelVerticalGapPercentMax);
-        foreach (var slider in new[] { BoundaryTopSlider, BoundaryBottomSlider, BoundaryLeftSlider, BoundaryRightSlider })
-            ConfigureSlider(slider, AppSettings.BoundaryPercentMin, AppSettings.BoundaryPercentMax);
         foreach (var percent in AppSettings.SettingsWindowScales)
             WindowScaleCombo.Items.Add(percent.ToString(CultureInfo.InvariantCulture) + " %");
-        for (var seconds = AppSettings.TimedOverlaySecondsMin; seconds <= AppSettings.TimedOverlaySecondsMax; seconds++)
-            TimedSecondsCombo.Items.Add(seconds.ToString(CultureInfo.InvariantCulture));
-        for (var seconds = AppSettings.TrackingLossSecondsMin; seconds <= AppSettings.TrackingLossSecondsMax; seconds += AppSettings.TrackingLossSecondsStep)
-            TrackingLossCombo.Items.Add(seconds.ToString(CultureInfo.InvariantCulture));
 
         PlayersList.ItemsSource = _players;
         OrgsList.ItemsSource = _orgs;
@@ -119,10 +104,8 @@ public partial class ConfigWindow : Window, IImportHost
         imports.Host = this;
         updater.RefreshingChanged += OnRefreshingChanged;
         RefreshCacheButton.IsEnabled = !updater.IsRefreshing;
-        overlay.TestStateChanged += OnTestStateChanged;
         overlay.Hotkeys.StatusChanged += OnHotkeyStatusChanged;
         services.SettingsApplied += OnServicesSettingsApplied;
-        UpdateTestButton();
         ApplyWindowIcon(this, EventArgs.Empty);
         AppIcons.Changed += ApplyWindowIcon;
 
@@ -140,7 +123,6 @@ public partial class ConfigWindow : Window, IImportHost
             _watchTimer.Stop();
             _watchTimer.Tick -= OnWatchTick;
             _updater.RefreshingChanged -= OnRefreshingChanged;
-            _overlay.TestStateChanged -= OnTestStateChanged;
             _overlay.Hotkeys.StatusChanged -= OnHotkeyStatusChanged;
             _services.SettingsApplied -= OnServicesSettingsApplied;
             if (ReferenceEquals(_imports.Host, this))

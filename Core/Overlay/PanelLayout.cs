@@ -25,39 +25,47 @@ public sealed record PanelLayoutResult(
     public (double Left, double Width) TextSpan(PixelRect box) => (box.X + EdgeWidth + PaddingX, Math.Max(1.0, box.Width - EdgeWidth - 2 * PaddingX));
 
     public bool IsEmpty => Slots.Count == 0 && MoreText is null && Messages.Count == 0;
+
+    public PixelRect Header { get; init; }
 }
 
 public static class PanelLayout
 {
+    public const double HeaderLines = 2.2;
+
     public const double ReferenceHeight = 1440;
 
-    public static double ScaledTextSize(int textSizeAt1440, double windowHeight) => textSizeAt1440 * windowHeight / ReferenceHeight;
+    public static double ScaledTextSize(double textSizeAt1440, double windowHeight) => textSizeAt1440 * windowHeight / ReferenceHeight;
 
     public const double NoteCharWidth = 0.62;
 
-    public static double FrameLeft(AppSettings settings, double windowWidth)
+    public static double FrameLeft(AppSettings settings, double windowWidth) =>
+        Math.Max(0, Math.Min(windowWidth * settings.InfoPanelLeftPercent / 100.0, windowWidth - windowWidth * settings.InfoPanelWidthPercent / 100.0));
+
+    public static (double Top, double Bottom) FrameSpan(AppSettings settings, double windowHeight)
     {
-        var right = windowWidth - windowWidth * settings.PanelRightGapPercent / 100.0;
-        return Math.Max(0, right - windowWidth * settings.PanelWidthPercent / 100.0);
+        var top = windowHeight * settings.InfoPanelTopPercent / 100.0;
+        return (top, Math.Max(top, windowHeight * (settings.InfoPanelTopPercent + settings.InfoPanelHeightPercent) / 100.0));
     }
 
-    public static PanelLayoutResult Compute(IReadOnlyList<PanelEntry> entries, double windowWidth, double windowHeight, AppSettings settings, string? note = null, string? toast = null)
+    public static PanelLayoutResult Compute(IReadOnlyList<PanelEntry> entries, double windowWidth, double windowHeight, AppSettings settings, string? note = null, string? toast = null,
+        bool header = false)
     {
         if (windowWidth <= 0 || windowHeight <= 0)
             return PanelLayoutResult.Empty;
         if (entries.Count == 0 && note is null && toast is null)
             return PanelLayoutResult.Empty;
 
-        var fontSize = ScaledTextSize(settings.PanelTextSize, windowHeight);
+        var fontSize = ScaledTextSize(settings.TextSizeAt1440, windowHeight);
         var lineHeight = LineHeightFor(fontSize);
         var paddingX = PaddingXFor(fontSize);
         var paddingY = PaddingYFor(fontSize);
         var corner = CornerFor(fontSize);
         var gap = GapFor(fontSize);
 
-        var frameWidth = windowWidth * settings.PanelWidthPercent / 100.0;
+        var frameWidth = windowWidth * settings.InfoPanelWidthPercent / 100.0;
         var frameLeft = FrameLeft(settings, windowWidth);
-        var (frameTop, frameBottom) = DossierText.VerticalSpan(settings, windowHeight);
+        var (frameTop, frameBottom) = FrameSpan(settings, windowHeight);
 
         var pad = PanelLook.FramePadPx * PanelLook.Scale(windowHeight);
         var left = frameLeft + pad;
@@ -65,8 +73,14 @@ public static class PanelLayout
         var top = frameTop + pad;
         var limit = Math.Max(top, frameBottom - pad);
 
-        var messages = new List<PanelMessage>(2);
+        var headerRect = default(PixelRect);
         var messageTop = top;
+        if (header)
+        {
+            headerRect = new PixelRect(left, top, panelWidth, fontSize * HeaderLines);
+            messageTop = headerRect.Bottom + gap;
+        }
+        var messages = new List<PanelMessage>(2);
         if (toast is not null)
         {
             var height = lineHeight + 2 * paddingY;
@@ -136,7 +150,7 @@ public static class PanelLayout
             moreRect = new PixelRect(left, moreTop, panelWidth, lineHeight);
         }
 
-        var contentBottom = top;
+        var contentBottom = header ? headerRect.Bottom : top;
         foreach (var message in messages)
             contentBottom = Math.Max(contentBottom, message.Rect.Bottom);
         foreach (var slot in slots)
@@ -145,7 +159,7 @@ public static class PanelLayout
             contentBottom = Math.Max(contentBottom, moreRect.Bottom);
         var frame = new PixelRect(frameLeft, frameTop, frameWidth, contentBottom + pad - frameTop);
 
-        return new PanelLayoutResult(slots, moreText, moreRect, fontSize, lineHeight, paddingX, paddingY, corner, messages, frame, pad, corner);
+        return new PanelLayoutResult(slots, moreText, moreRect, fontSize, lineHeight, paddingX, paddingY, corner, messages, frame, pad, corner) { Header = headerRect };
     }
 
     public static int CharsPerLine(double width, double fontSize) => Math.Max(8, (int)Math.Floor(width / (fontSize * NoteCharWidth)));

@@ -116,7 +116,10 @@ internal static class GlassParts
         return pill;
     }
 
-    private static Rectangle Dots(double look, Color accent, double height)
+    private static Rectangle Dots(double look, Color accent, double height) =>
+        new() { Height = height, Fill = DotTile(look, accent), OpacityMask = DotFade, Margin = new Thickness(height * 0.6, 0, height * 0.6, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+
+    public static Brush DotTile(double look, Color accent)
     {
         var pitch = Math.Max(2, PanelLook.DotPitchPx * look);
         var dot = Math.Max(0.5, look);
@@ -130,11 +133,18 @@ internal static class GlassParts
             Stretch = Stretch.None,
         };
         tile.Freeze();
+        return tile;
+    }
+
+    public static readonly Brush DotFade = MakeDotFade();
+
+    private static Brush MakeDotFade()
+    {
         var fade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
         fade.GradientStops.Add(new GradientStop(Colors.Transparent, 0));
         fade.GradientStops.Add(new GradientStop(Colors.Black, 0.6));
         fade.Freeze();
-        return new Rectangle { Height = height, Fill = tile, OpacityMask = fade, Margin = new Thickness(height * 0.6, 0, height * 0.6, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        return fade;
     }
 
     public static Border CloseButton(double side, string tip, Action onClick)

@@ -16,13 +16,7 @@ public readonly record struct TrackingBoundary(double Left, double Top, double R
     public static TrackingBoundary From(AppSettings settings) =>
         FromPercents(settings.BoundaryTop, settings.BoundaryBottom, settings.BoundaryLeft, settings.BoundaryRight);
 
-    public PixelRect ToPixels(double windowWidth, double windowHeight) =>
-        PixelRect.FromEdges(Left * windowWidth, Top * windowHeight, Right * windowWidth, Bottom * windowHeight);
-
     public static double DropDistancePx(double windowHeight) => LiveSettings.BoundaryDropLines * LiveSettings.LineHeightAt1440 * windowHeight / 1440.0;
-
-    public bool ContainsCenterOf(PixelRect box, double windowWidth, double windowHeight) =>
-        DistanceOutside(box, windowWidth, windowHeight) <= 0.0;
 
     public double DistanceOutside(PixelRect box, double windowWidth, double windowHeight)
     {

@@ -56,7 +56,7 @@ public sealed partial class OverlayController
         if (!_services.IsTimedOverlayOn)
             return;
         _services.Log.Write(_services.Clock.UtcNow, expired ? "Timed overlay ended (overlay off again)" : "Timed overlay ended (overlay now on)");
-        if (expired && _services.Settings.OverlayDisabled && _testModel is null && _tracker.Current.State == GameWindowState.Ready)
+        if (expired && _services.Settings.OverlayDisabled && _tracker.Current.State == GameWindowState.Ready)
             ShowToast("Overlay OFF");
         _services.SetTimedOverlay(false);
         Evaluate();

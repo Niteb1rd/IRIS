@@ -92,33 +92,6 @@ public sealed partial class LiveDetectionService
         });
     }
 
-    private void KeepTableCrop(Mat image, Rect region, int windowWidth, int windowHeight, SignalRead single, SignalRead settled)
-    {
-        if (settled.Value is not { } value || Interlocked.Increment(ref _tableCropsKept) > _mining.TableCropsPerRun)
-            return;
-        var copy = image.Clone();
-        var folder = Path.Combine(_services.Paths.LogsFolder, "mining", "table");
-        var text = single.Text.Length == 0 ? "none" : single.Text.Replace(",", string.Empty, StringComparison.Ordinal);
-        var name = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{value}_{DateTime.Now:yyyyMMdd-HHmmss-fff}_{text}_table_x{region.X}y{region.Y}w{windowWidth}h{windowHeight}.png");
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try
-            {
-                Directory.CreateDirectory(folder);
-                Cv2.ImWrite(Path.Combine(folder, name), copy);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OpenCVException)
-            {
-            }
-            finally
-            {
-                copy.Dispose();
-            }
-        });
-    }
-
     private void KeepLossGroup(LossGroup group)
     {
         var slot = group.Unsure ? 1 : 0;

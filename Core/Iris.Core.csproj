@@ -18,6 +18,10 @@
     <EmbeddedResource Include="Detection\finder-R9f-calib.json" LogicalName="Iris.Core.Detection.finder-R9f-calib.json" />
     <EmbeddedResource Include="Detection\reader-B2-x1.bin" LogicalName="Iris.Core.Detection.reader-B2-x1.bin" />
     <EmbeddedResource Include="Detection\reader-B2-x1-calib.json" LogicalName="Iris.Core.Detection.reader-B2-x1-calib.json" />
+    <EmbeddedResource Include="Detection\finder-MF1.bin" LogicalName="Iris.Core.Detection.finder-MF1.bin" />
+    <EmbeddedResource Include="Detection\finder-MF1-calib.json" LogicalName="Iris.Core.Detection.finder-MF1-calib.json" />
+    <EmbeddedResource Include="Detection\reader-MB3-mining.bin" LogicalName="Iris.Core.Detection.reader-MB3-mining.bin" />
+    <EmbeddedResource Include="Detection\reader-MB3-mining-calib.json" LogicalName="Iris.Core.Detection.reader-MB3-mining-calib.json" />
     <EmbeddedResource Include="..\App\Assets\settings.txt" LogicalName="Iris.Core.Config.settings.txt" />
     <EmbeddedResource Include="..\App\Assets\mining.txt" LogicalName="Iris.Core.Mining.mining.txt" />
   </ItemGroup>

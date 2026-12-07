@@ -24,8 +24,7 @@ public static class RowColour
         if (TextBgr(image, box, lineHeight) is not { } text)
             return null;
         var (hue, saturation) = HueSaturation(text.B, text.G, text.R);
-        var colour = PlateColors.Classify(hue, saturation, Thresholds);
-        return colour is PlateColor.Green or PlateColor.Red ? colour : PlateColor.White;
+        return PlateColors.Classify(hue, saturation, Thresholds);
     }
 
     public static (double B, double G, double R)? Tint(Mat image, Rect box)

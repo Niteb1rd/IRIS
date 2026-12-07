@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Iris.Core.Mining;
 using Iris.Core.Pipeline;
 using Iris.Core.Overlay;
 
@@ -47,6 +48,14 @@ internal sealed class BracketRenderer : IDisposable
     private bool _bracketDrawn;
     private readonly Func<string>? _stampText;
     private StampWindow? _stamp;
+    private volatile MiningLabelSprite? _labelSprite;
+    private readonly MiningLabelWarp _labelWarp = new();
+    private LayeredWindow? _labelWindow;
+    private byte[] _labelPixels = Array.Empty<byte>();
+    private MiningLabelSprite? _labelDrawnSprite;
+    private BoxCorners? _labelDrawnQuad;
+    private PixelRect _labelDrawnBounds;
+    private bool _labelFailed;
 
     public BracketRenderer(
         Func<OverlayModel, double, OverlayModel> modelProvider, Action<string> warn, bool visibleInCapture, Action firstBracketDrawn, Func<string>? stampText = null)
@@ -72,6 +81,14 @@ internal sealed class BracketRenderer : IDisposable
     }
 
     public bool IsActive => _target.Active;
+
+    public void SetMiningLabel(MiningLabelSprite? sprite)
+    {
+        if (ReferenceEquals(sprite, _labelSprite))
+            return;
+        _labelSprite = sprite;
+        Wake();
+    }
 
     public void Hide()
     {
@@ -166,6 +183,7 @@ internal sealed class BracketRenderer : IDisposable
                     if (!target.Active || _failed)
                     {
                         _stamp?.Hide();
+                        HideLabel();
                         _wake.WaitOne(LiveSettings.RenderIdleWaitMs);
                         continue;
                     }
@@ -173,10 +191,13 @@ internal sealed class BracketRenderer : IDisposable
                     var period = DisplayTiming.RefreshPeriodMs(target.GameWindow);
                     var started = Stopwatch.GetTimestamp();
                     var model = _modelProvider(_model, period);
-                    var changed = _dirty || !ReferenceEquals(model, _model);
+                    var changed = _dirty || (!ReferenceEquals(model, _model) && !SameBrackets(model, _model));
+                    if (!changed && !ReferenceEquals(model, _model) && !_retryUpdate)
+                        _model = model;
                     var redraw = changed || (_retryUpdate && Environment.TickCount64 >= _retryNotBeforeTick);
                     if (redraw)
                         Present(model);
+                    PresentLabel(model, target.Bounds);
                     if (_stampText is not null)
                         (_stamp ??= new StampWindow(_warn, _visibleInCapture)).Show(target.Bounds, _stampText());
                     _stats?.AddFrame((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency, redraw);
@@ -235,6 +256,8 @@ internal sealed class BracketRenderer : IDisposable
         {
             _visibleInCapture = target.VisibleInCapture;
             _stamp?.SetVisibleInCapture(_visibleInCapture);
+            if (_labelWindow is not null && !CaptureExclusion.Apply(_labelWindow.Handle, _visibleInCapture) && !_visibleInCapture)
+                _warn("The mining label window could not be excluded from screen capture; it shows in screenshots and recordings");
             if (_window is not null)
             {
                 _excluded = CaptureExclusion.Apply(_window.Handle, _visibleInCapture);
@@ -246,6 +269,7 @@ internal sealed class BracketRenderer : IDisposable
         if (!target.Active)
         {
             HideWindow();
+            HideLabel();
             return;
         }
 
@@ -284,6 +308,14 @@ internal sealed class BracketRenderer : IDisposable
 
     private void DestroyWindow()
     {
+        var label = _labelWindow;
+        _labelWindow = null;
+        if (label is not null)
+        {
+            label.Hide();
+            label.Dispose();
+        }
+
         var window = _window;
         _window = null;
         if (window is null)
@@ -352,6 +384,124 @@ internal sealed class BracketRenderer : IDisposable
     }
 
     private bool IsShown => _window is { IsShown: true };
+
+    private static bool SameBrackets(OverlayModel a, OverlayModel b) =>
+        ReferenceEquals(a.Brackets, b.Brackets) || System.Linq.Enumerable.SequenceEqual(a.Brackets, b.Brackets);
+
+    private void HideLabel()
+    {
+        _labelWindow?.Hide();
+        _labelDrawnSprite = null;
+        _labelGridX = _labelGridY = double.NaN;
+        _labelDrawnQuad = null;
+    }
+
+    private void PresentLabel(OverlayModel model, PixelRect bounds)
+    {
+        var sprite = _labelSprite;
+        if (model.Mining is null || model.MiningBox is not { } box || sprite is null
+            || MiningLabelWarp.Place(box, sprite, MiningSettings.Default, snap: false) is not { } placed)
+        {
+            if (_labelDrawnSprite is not null || _labelWindow is { IsShown: true })
+                HideLabel();
+            return;
+        }
+
+        var quad = Snapped(placed);
+        if (ReferenceEquals(sprite, _labelDrawnSprite) && _labelDrawnQuad == quad && _labelDrawnBounds == bounds)
+            return;
+
+        var extent = quad.Bounds;
+        var left = Math.Max(0.0, extent.X - 1.0);
+        var top = Math.Max(0.0, extent.Y - 1.0);
+        var right = Math.Min(bounds.Width, extent.X + extent.Width + 1.0);
+        var bottom = Math.Min(bounds.Height, extent.Y + extent.Height + 1.0);
+        var width = (int)(right - left);
+        var height = (int)(bottom - top);
+        if (width <= 0 || height <= 0 || !EnsureLabelWindow())
+        {
+            HideLabel();
+            return;
+        }
+
+        var window = _labelWindow!;
+        var surfaceWidth = Bucket(width);
+        var surfaceHeight = Bucket(height);
+        var bits = window.BeginSurface(surfaceWidth, surfaceHeight);
+        if (bits == IntPtr.Zero)
+        {
+            LabelProblem($"its bitmap could not be made ({surfaceWidth}x{surfaceHeight})");
+            return;
+        }
+        var stride = window.Stride;
+        var needed = stride * surfaceHeight;
+        if (_labelPixels.Length != needed)
+            _labelPixels = new byte[needed];
+        else
+            Array.Clear(_labelPixels, 0, stride * height);
+        _labelWarp.Draw(_labelPixels, stride, width, height, left, top, sprite, quad);
+        Marshal.Copy(_labelPixels, 0, bits, stride * height);
+        if (!window.Commit((int)Math.Round(bounds.X + left), (int)Math.Round(bounds.Y + top), width, height))
+        {
+            LabelProblem("Windows refused to update it (UpdateLayeredWindow failed)");
+            return;
+        }
+
+        if (!window.IsShown)
+            window.Show();
+        if (!window.IsShown || _labelDrawnBounds != bounds || _labelDrawnSprite is null)
+            window.AssertTopmost();
+
+        _labelDrawnSprite = sprite;
+        _labelDrawnQuad = quad;
+        _labelDrawnBounds = bounds;
+    }
+
+    private bool _labelProblemLogged;
+
+    private void LabelProblem(string what)
+    {
+        if (_labelProblemLogged)
+            return;
+        _labelProblemLogged = true;
+        _warn("The mining label window could not be drawn: " + what + "; it is tried again at the next frame");
+    }
+
+    private double _labelGridX = double.NaN, _labelGridY = double.NaN;
+
+    private BoxCorners Snapped(BoxCorners quad)
+    {
+        var x = quad.TopLeft.X;
+        var y = quad.TopLeft.Y;
+        var hold = MiningSettings.Default.LabelSnapHoldPx;
+        if (!(Math.Abs(x - _labelGridX) <= hold))
+            _labelGridX = Math.Round(x - 0.5) + 0.5;
+        if (!(Math.Abs(y - _labelGridY) <= hold))
+            _labelGridY = Math.Round(y - 0.5) + 0.5;
+        return quad.Offset(_labelGridX - x, _labelGridY - y);
+    }
+
+    private bool EnsureLabelWindow()
+    {
+        if (_labelWindow is not null)
+            return true;
+        if (_labelFailed || _stop)
+            return false;
+        try
+        {
+            _labelWindow = new LayeredWindow();
+        }
+        catch (Exception ex) when (ex is Win32Exception or DllNotFoundException or EntryPointNotFoundException or MarshalDirectiveException)
+        {
+            _labelFailed = true;
+            _warn($"The mining label window could not be created ({ex.Message}); no mining label shows");
+            return false;
+        }
+
+        if (!CaptureExclusion.Apply(_labelWindow.Handle, _visibleInCapture) && !_visibleInCapture)
+            _warn("The mining label window could not be excluded from screen capture; it shows in screenshots and recordings");
+        return true;
+    }
 
     private bool Update(OverlayModel model, PixelRect bounds, PixelRect fit)
     {

@@ -3,13 +3,14 @@ using Iris.Core.Overlay;
 namespace Iris.Core.Mining;
 
 public sealed record MiningState(
-    double LockedMs, double RowTop, PixelRect SignalBox, double DigitHeight, Bgr TextColour, Bgr BackColour, int? Value, string? Label)
+    double LockedMs, BoxCorners Corners, PixelRect SignalBox, double DigitHeight, Bgr TextColour, Bgr BackColour, int? Value, string? Label,
+    double CornersMs = double.NaN, double VelocityX = 0.0, double VelocityY = 0.0, double PlaceX = double.NaN, double PlaceY = double.NaN)
 {
     public static MiningState FromLock(SignalRead read, double frameMs, MiningTable table)
     {
         var label = read.Value is { } value ? table.Lookup(value) : null;
         var back = LabelColours.Readable(read.TextColour, read.BackColour, MiningSettings.Default.MinContrast);
-        return new MiningState(frameMs, read.RowTop, read.Box, read.DigitHeight, read.TextColour, back, label is null ? null : read.Value, label);
+        return new MiningState(frameMs, read.Corners, read.Box, read.DigitHeight, read.TextColour, back, label is null ? null : read.Value, label, frameMs);
     }
 }
 
@@ -53,9 +54,7 @@ public sealed class MiningLabelState
                 }
 
                 var label = table.Lookup(value);
-                var needed = Value is not null
-                    ? IsClearlyDifferent(read, Value.Value, _settings.ClearDigitMargin) ? 1 : _settings.ChangeReads
-                    : label is not null ? 1 : _settings.OffTableReads;
+                var needed = label is not null ? 1 : Value is not null ? _settings.ChangeReads : _settings.OffTableReads;
                 if (_pending == value)
                     _pendingCount++;
                 else
@@ -77,12 +76,6 @@ public sealed class MiningLabelState
                 _lastSeenMs = Math.Max(_lastSeenMs, frameMs);
                 break;
 
-            case SignalState.Disqualified:
-                _lastSeenMs = Math.Max(_lastSeenMs, frameMs);
-                _pending = null;
-                changed = Show(null, null);
-                break;
-
             default:
                 _pending = null;
                 if (frameMs - _lastSeenMs >= _settings.HoldMs)
@@ -99,28 +92,6 @@ public sealed class MiningLabelState
         if (Value is not null && frameMs - _lastValueMs >= _settings.HoldMs)
             changed |= Show(null, null);
         return changed;
-    }
-
-    public static bool IsClearlyDifferent(SignalRead read, int shown, double margin)
-    {
-        if (read.Value is not { } value || read.DigitScores is not { } scores)
-            return false;
-        var readDigits = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var shownDigits = shown.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (readDigits.Length != shownDigits.Length)
-            return true;
-        if (scores.Count != readDigits.Length)
-            return false;
-        for (var i = 0; i < readDigits.Length; i++)
-        {
-            if (readDigits[i] == shownDigits[i])
-                continue;
-            var digitScores = scores[i];
-            if (digitScores[readDigits[i] - '0'] - digitScores[shownDigits[i] - '0'] < margin)
-                return false;
-        }
-
-        return true;
     }
 
     private bool Show(int? value, string? label)

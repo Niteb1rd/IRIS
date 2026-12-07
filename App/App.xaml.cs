@@ -114,6 +114,7 @@ public partial class App : Application
         _overlay = overlay;
         overlay.Start();
         _interactive = new InteractiveOverlay(services, overlay, () => _configWindow, () => imports.IsBusy);
+        _interactive.TraySettingsRequested += (_, _) => OpenSettings();
 
         void RequestBorderlessCapture()
         {

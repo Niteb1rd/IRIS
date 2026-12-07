@@ -10,6 +10,8 @@ public readonly record struct DossierPlacement(double Left, double Top, double W
     public bool IsEmpty => Width <= 0 || Bottom <= Top;
 }
 
+public readonly record struct IoPlacement(double RailLeft, double RailWidth, DossierPlacement Dossier, double ListLeft, double ListWidth, double Top, double Bottom);
+
 public sealed record SearchHit(string Handle, string Tag);
 
 public static class DossierText
@@ -17,6 +19,10 @@ public static class DossierText
     public const double ListGapPercent = 5;
 
     public const double EdgeMarginPercent = 2.5;
+
+    public const double GroupGapPercent = 3;
+
+    public const double RailContentLines = 3.8;
 
     public const string NotKnown = "n/a";
 
@@ -130,37 +136,36 @@ public static class DossierText
     public static bool Fits(int dossierPercent, int panelPercent) => dossierPercent / 2.0 + panelPercent <= HalfBudgetPercent;
 
     public static int MaxPanelPercent(int dossierPercent)
-        => Math.Clamp((int)Math.Floor(HalfBudgetPercent - dossierPercent / 2.0), AppSettings.PanelWidthPercentMin, AppSettings.PanelWidthPercentMax);
+        => Math.Clamp((int)Math.Floor(HalfBudgetPercent - dossierPercent / 2.0), AppSettings.IoListWidthPercentMin, AppSettings.IoListWidthPercentMax);
 
     public static int MaxDossierPercent(int panelPercent)
         => Math.Clamp((int)Math.Floor(2 * (HalfBudgetPercent - panelPercent)), AppSettings.DossierWidthPercentMin, AppSettings.DossierWidthPercentMax);
 
     public static (double Top, double Bottom) VerticalSpan(AppSettings settings, double windowHeight)
     {
-        var gap = windowHeight * settings.PanelVerticalGapPercent / 100.0;
-        return (gap, Math.Max(gap, windowHeight - gap));
+        var top = windowHeight * settings.IoTopPercent / 100.0;
+        return (top, Math.Max(top, windowHeight - windowHeight * settings.IoBottomPercent / 100.0));
     }
 
-    public static DossierPlacement Place(double windowWidth, double top, double bottom, int widthPercent)
+    public static IoPlacement Io(AppSettings settings, double windowWidth, double windowHeight)
     {
-        var width = windowWidth * widthPercent / 100.0;
-        return width <= 0 ? new DossierPlacement(0, top, 0, bottom) : new DossierPlacement((windowWidth - width) / 2, top, width, bottom);
+        var rail = PanelLayout.ScaledTextSize(settings.TextSizeAt1440, windowHeight) * RailContentLines + 2 * PanelLook.FramePadPx * PanelLook.Scale(windowHeight);
+        var gap = windowWidth * GroupGapPercent / 100.0;
+        var dossier = Math.Max(0, windowWidth * settings.DossierWidthPercent / 100.0);
+        var list = windowWidth * settings.IoListWidthPercent / 100.0;
+        var left = Math.Max(0, (windowWidth - (rail + gap + dossier + gap + list)) / 2);
+        var (top, bottom) = VerticalSpan(settings, windowHeight);
+        var dossierLeft = left + rail + gap;
+        return new IoPlacement(left, rail, new DossierPlacement(dossierLeft, top, dossier, bottom), dossierLeft + dossier + gap, list, top, bottom);
     }
 
     public static (double Left, double Top, double Width, double Bottom) PanelArea(AppSettings settings, double windowWidth, double windowHeight)
     {
-        var width = windowWidth * settings.PanelWidthPercent / 100.0;
-        var left = windowWidth / 2 + windowWidth * (settings.DossierWidthPercent / 2.0 + ListGapPercent) / 100.0;
-        left = Math.Max(0, Math.Min(left, windowWidth - width));
-        var (top, bottom) = VerticalSpan(settings, windowHeight);
-        return (left, top, width, bottom);
+        var io = Io(settings, windowWidth, windowHeight);
+        return (io.ListLeft, io.Top, io.ListWidth, io.Bottom);
     }
 
-    public static DossierPlacement PlaceFor(AppSettings settings, double windowWidth, double windowHeight)
-    {
-        var (top, bottom) = VerticalSpan(settings, windowHeight);
-        return Place(windowWidth, top, bottom, settings.DossierWidthPercent);
-    }
+    public static DossierPlacement PlaceFor(AppSettings settings, double windowWidth, double windowHeight) => Io(settings, windowWidth, windowHeight).Dossier;
 
     public static string Cut(string? text, int chars)
     {

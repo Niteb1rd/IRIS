@@ -52,6 +52,7 @@ public sealed partial class TrackingWorker : IDisposable
         var height = env.WindowHeight;
         var interval = snapshot.NominalFrameIntervalMs;
         var settings = _settings.Adapt(interval);
+        _intervalMs = interval;
         var epoch = snapshot.Epoch;
 
         var tracked = snapshot.Markers.Where(m => m.Status != PlateStatus.Stopped).ToList();
@@ -75,6 +76,7 @@ public sealed partial class TrackingWorker : IDisposable
         long findTicks = 0;
         _followHits.Clear();
         _followWhy.Clear();
+        _followMatched.Clear();
         _followEligible = 0;
         _finderSteps.Clear();
         _finderHits.Clear();

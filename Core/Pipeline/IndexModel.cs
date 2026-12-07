@@ -1,4 +1,5 @@
 using Iris.Core.Detection;
+using Iris.Core.Mining;
 using Iris.Core.Overlay;
 
 namespace Iris.Core.Pipeline;
@@ -74,15 +75,16 @@ public static class IndexModel
     }
 
     public static OverlayModel ModelAt(IndexSnapshot snapshot, double nowMs, PipelineSettings pipe, LiveSettings live, OverlayModel? previous = null, double? panelKeepMs = null, double leadMs = 0.0,
-        bool diagnostic = false)
+        bool diagnostic = false, bool brackets = true, bool panel = true)
     {
         var keepMs = panelKeepMs ?? pipe.PanelStaleMs;
         var note = snapshot.BlankPictureNote ? BlankPictureWatch.NoteText
             : snapshot.LateFrameNote ? LateFrameWindow.NoteText
             : null;
         var mining = MiningItem(snapshot);
+        BoxCorners? miningBox = mining is null ? null : MiningBoxAt(snapshot.Mining!, nowMs);
         if (snapshot.Markers.Count == 0 && snapshot.RecentlyEnded.Count == 0 && (!diagnostic || snapshot.EndedUnlisted.Count == 0))
-            return NoteOnly(note, mining, previous);
+            return NoteOnly(note, mining, miningBox, previous);
 
         var items = new List<BracketItem>();
         var listed = new List<MarkerRecord>();
@@ -101,7 +103,7 @@ public static class IndexModel
             if (snapshot.Boundary is { } area && snapshot.WindowWidth > 0 && snapshot.WindowHeight > 0 && area.DistanceOutside(box, snapshot.WindowWidth, snapshot.WindowHeight) > 0.0)
                 continue;
             var identity = marker.Identity!;
-            items.Add(new BracketItem(box, identity.Kind, identity.Color, marker.Id));
+            items.Add(new BracketItem(box, identity.Kind, identity.Color, marker.Id, Pending: identity.Rsi == RsiState.Pending));
             bracketed?.Add(marker.Id);
         }
 
@@ -118,29 +120,61 @@ public static class IndexModel
             inProgress = DiagnosticView.Entries(snapshot, nowMs, pipe);
         }
 
-        if (listed.Count == 0 && items.Count == 0 && inProgress.Count == 0)
-            return NoteOnly(note, mining, previous);
+        if (!brackets)
+            items.Clear();
+        if (!panel)
+        {
+            listed.Clear();
+            inProgress = Array.Empty<PanelEntry>();
+        }
 
-        var panel = listed.Count == 0 ? inProgress : Panel(listed);
+        if (listed.Count == 0 && items.Count == 0 && inProgress.Count == 0)
+            return NoteOnly(note, mining, miningBox, previous);
+
+        var entries = listed.Count == 0 ? inProgress : Panel(listed);
         if (listed.Count > 0 && inProgress.Count > 0)
-            panel = panel.Concat(inProgress).ToList();
-        if (previous is not null && previous.Panel.SequenceEqual(panel))
-            panel = previous.Panel;
-        if (previous is not null && ReferenceEquals(previous.Panel, panel) && previous.Note == note && Equals(previous.Mining, mining) && previous.Brackets.SequenceEqual(items))
+            entries = entries.Concat(inProgress).ToList();
+        if (previous is not null && previous.Panel.SequenceEqual(entries))
+            entries = previous.Panel;
+        if (previous is not null && ReferenceEquals(previous.Panel, entries) && previous.Note == note && Equals(previous.Mining, mining) && previous.MiningBox == miningBox
+            && previous.Brackets.SequenceEqual(items))
             return previous;
-        return new OverlayModel(items, panel, null, note, mining);
+        return new OverlayModel(items, entries, note, mining, miningBox);
     }
 
     public static MiningLabelItem? MiningItem(IndexSnapshot snapshot) =>
-        snapshot.Mining is { Label: { } label } state ? new MiningLabelItem(label, state.SignalBox, state.DigitHeight, state.TextColour, state.BackColour) : null;
+        snapshot.Mining is { Label: { } label } state ? new MiningLabelItem(label, state.DigitHeight, state.TextColour, state.BackColour) : null;
 
-    private static OverlayModel NoteOnly(string? note, MiningLabelItem? mining, OverlayModel? previous)
+    public static BoxCorners MiningBoxAt(MiningState state, double nowMs)
+    {
+        var settings = MiningSettings.Default;
+        var smoothed = state.Corners.Centre;
+        if (!double.IsFinite(state.PlaceX) || !double.IsFinite(state.PlaceY) || !double.IsFinite(state.CornersMs))
+            return state.Corners;
+        var ahead = Math.Clamp(nowMs - state.CornersMs, 0.0, settings.LabelLeadMaxMs);
+        var lx = state.VelocityX * ahead;
+        var ly = state.VelocityY * ahead;
+        var cap = settings.LabelLeadMaxLines * Math.Max(1.0, state.DigitHeight);
+        var length = Math.Sqrt(lx * lx + ly * ly);
+        if (length > cap)
+        {
+            lx *= cap / length;
+            ly *= cap / length;
+        }
+
+        var dx = state.PlaceX + lx - smoothed.X;
+        var dy = state.PlaceY + ly - smoothed.Y;
+        return !double.IsFinite(dx) || !double.IsFinite(dy) || (dx == 0.0 && dy == 0.0) ? state.Corners : state.Corners.Offset(dx, dy);
+    }
+
+    private static OverlayModel NoteOnly(string? note, MiningLabelItem? mining, BoxCorners? miningBox, OverlayModel? previous)
     {
         if (note is null && mining is null)
             return OverlayModel.Empty;
-        if (previous is not null && previous.Brackets.Count == 0 && previous.Panel.Count == 0 && previous.Note == note && Equals(previous.Mining, mining))
+        if (previous is not null && previous.Brackets.Count == 0 && previous.Panel.Count == 0 && previous.Note == note && Equals(previous.Mining, mining)
+            && previous.MiningBox == miningBox)
             return previous;
-        return new OverlayModel(Array.Empty<BracketItem>(), Array.Empty<PanelEntry>(), null, note, mining);
+        return new OverlayModel(Array.Empty<BracketItem>(), Array.Empty<PanelEntry>(), note, mining, miningBox);
     }
 
     public static IReadOnlyList<PanelEntry> Panel(IReadOnlyList<MarkerRecord> listed)

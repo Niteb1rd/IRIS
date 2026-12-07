@@ -21,7 +21,7 @@ public sealed partial class StoppedWorker : IDisposable
 
     public void UseRates(PipelineSettings settings) => _settings = settings;
 
-    public bool Offer(double frameMs) => _schedule.Offer(frameMs, (int)Math.Round(_settings.StoppedTrackHz));
+    public bool Offer(double frameMs) => _schedule.Offer(frameMs, _settings.StoppedTrackHz);
 
     public void Process(IndexSnapshot snapshot, CapturedFrame frame, PipelineEnvironment env)
     {
@@ -69,7 +69,7 @@ public sealed partial class StoppedWorker : IDisposable
                     var cx = hit.X + marker.Width / 2.0;
                     record = marker.AfterHit(frameMs, cx, hit.Y, marker.Width, marker.DistanceWidth);
                     updates.Add(new TrackingHitUpdate(PipelineGroup.Stopped, frameMs, epoch, marker.Id, cx, hit.Y, marker.Width, marker.DistanceWidth, NameChecked: false));
-                    traceLine?.Box("hit", hit).Num("hitCx", cx).Num("hitW", marker.Width).Bool("partial", false);
+                    traceLine?.Box("hit", hit).Num("hitCx", cx).Num("hitW", marker.Width);
                 }
             }
 

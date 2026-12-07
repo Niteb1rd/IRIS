@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Linq;
 using System.Windows.Threading;
 using Iris.App.Views;
 using Iris.Core;
@@ -54,6 +55,7 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
         _importBusy = importBusy;
         _foregroundTimer.Tick += OnForegroundTick;
         overlay.InteractiveRequested += OnRequested;
+        services.OverlayDisabledChanged += OnOverlayDisabledChanged;
         ScheduleWarmUp();
     }
 
@@ -109,6 +111,8 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
         var timing = AppVersion.Diagnostics ? new OpenTiming(HotkeyManager.LastPressMs, Now()) : null;
         if (_window is { } open)
         {
+            if (open.IsShowingDialog)
+                return;
             if (!open.IsTyping || !HotkeyText.TryParse(Settings.HotkeyInteractiveOverlay, out var key, out _) || key is null || !HotkeyText.EditsText(key))
                 Exit(returnToGame: true);
             return;
@@ -349,6 +353,8 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
             _wasInFront = true;
             return;
         }
+        if (_window.IsShowingDialog)
+            return;
         if (foreground == IntPtr.Zero || (!_wasInFront && Environment.TickCount64 - _openedTick < ForegroundGraceMs))
             return;
         Exit(returnToGame: false);
@@ -415,8 +421,10 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
             _glassFailLogged = true;
             _services.Log.Write(_services.Clock.UtcNow, $"Interactive Overlay: {window.DrawnAs}, the window has no see-through background");
         }
-        _services.Sounds.Play(UiSound.InteractiveOverlayOpen, _services.Settings.SoundVolumePercent);
+        if (!_reopening)
+            _services.Sounds.Play(UiSound.InteractiveOverlayOpen, _services.Settings.SoundVolumePercent);
         _foregroundTimer.Start();
+        ReopenLastDossier();
         _services.Log.Write(_services.Clock.UtcNow, $"Interactive Overlay opened ({roster.Count} players listed)");
         if (timing is not null)
             timing.SoundDone = Now();
@@ -476,11 +484,13 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
         _window = null;
         _windowHandle = IntPtr.Zero;
         window.CloseQuietly();
-        if (!_disposed)
+        if (!_disposed && !_reopening)
             _services.Sounds.Play(UiSound.InteractiveOverlayClose, _services.Settings.SoundVolumePercent);
         if (returnToGame && _gameHandle != IntPtr.Zero)
             NativeMethods.SetForegroundWindow(_gameHandle);
         _services.Log.Write(_services.Clock.UtcNow, returnToGame ? "Interactive Overlay closed"
+            : _openingTray ? "Interactive Overlay closed (Open Tray Settings)"
+            : _reopening ? "Interactive Overlay closed (opened again with the new layout)"
             : _disposed ? "Interactive Overlay closed (IRIS is shutting down)" : "Interactive Overlay closed (another program came to the front)");
     }
 
@@ -550,6 +560,91 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
 
     public void OpenDossier(RosterEntry entry) => ShowDossier(entry);
 
+    public event EventHandler? TraySettingsRequested;
+
+    private bool _openingTray;
+    private bool _reopening;
+
+    public void ReopenOnSettings()
+    {
+        if (_window is null || _disposed)
+            return;
+        _reopening = true;
+        try
+        {
+            Exit(returnToGame: false);
+            Open(null);
+            _window?.ShowSettingsPage();
+        }
+        finally
+        {
+            _reopening = false;
+        }
+    }
+
+    private void OnOverlayDisabledChanged(object? sender, EventArgs e)
+    {
+        var dispatcher = _foregroundTimer.Dispatcher;
+        if (!dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(new Action(() => OnOverlayDisabledChanged(sender, e)));
+            return;
+        }
+        if (!_disposed && _services.IsOverlayDisabled && _window is { IsEditing: true } window)
+            window.CancelEditor();
+    }
+
+    public bool ChangeSettings(Func<AppSettings, AppSettings> change)
+    {
+        var saved = _services.UpdateSettings(change);
+        if (!saved.Success)
+            _window?.ShowMessage("IRIS: Settings could not be saved: " + saved.Error);
+        return saved.Success;
+    }
+
+    public string? HotkeyError(HotkeyAction action) => _overlay.Hotkeys.ErrorOf(action);
+
+    public SoundConfig SoundSettings => _services.SoundSettings;
+
+    public bool ChangeSoundSettings(Func<SoundConfig, SoundConfig> change)
+    {
+        var saved = _services.UpdateSoundSettings(change);
+        if (!saved.Success)
+            _window?.ShowMessage("IRIS: " + saved.Error);
+        return saved.Success;
+    }
+
+    public void PreviewSound(string name) => _services.Notifications.Play(name);
+
+    public void PreviewMasterVolume() => _services.Sounds.Play(UiSound.InteractiveOverlayOpen, _services.Settings.SoundVolumePercent);
+
+    public string? AddUserSound(string path) => _services.AddUserSound(path);
+
+    public bool RemoveUserSound(UserSound sound)
+    {
+        var saved = _services.RemoveUserSound(sound);
+        if (!saved.Success)
+            _window?.ShowMessage("IRIS: " + saved.Error);
+        return saved.Success;
+    }
+
+    public IReadOnlyList<string> MiningOres() =>
+        new Iris.Core.Mining.MiningTableSource(_services.Paths.MiningFile).Current(0).Resources.Select(r => r.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    public void OpenTraySettings()
+    {
+        _openingTray = true;
+        try
+        {
+            Exit(returnToGame: false);
+        }
+        finally
+        {
+            _openingTray = false;
+        }
+        TraySettingsRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     partial void ShowDossier(RosterEntry entry);
 
     public void Dispose()
@@ -560,6 +655,7 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
         _foregroundTimer.Stop();
         _foregroundTimer.Tick -= OnForegroundTick;
         _overlay.InteractiveRequested -= OnRequested;
+        _services.OverlayDisabledChanged -= OnOverlayDisabledChanged;
         Exit(returnToGame: false);
     }
 }

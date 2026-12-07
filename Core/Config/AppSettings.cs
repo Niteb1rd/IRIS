@@ -19,23 +19,44 @@ public sealed record AppSettings
     public DateTimeOffset? HostedConfigLastCheck { get; init; }
 
 
-    public const int PanelWidthPercentMin = 15;
+    public const int TextSizePercentMin = 75;
+    public const int TextSizePercentMax = 150;
+    public const int TextSizePercentStep = 5;
 
-    public const int PanelWidthPercentMax = 22;
-    public const int PanelTextSizeMin = 8;
-    public const int PanelTextSizeMax = 25;
-    public const int PanelRightGapPercentMin = 0;
-    public const int PanelRightGapPercentMax = 15;
-    public const int PanelVerticalGapPercentMin = 0;
-    public const int PanelVerticalGapPercentMax = 15;
+    public const double TextSizeAt100Px = 20;
 
-    public int PanelWidthPercent { get; init; }
+    public int TextSizePercent { get; init; }
 
-    public int PanelTextSize { get; init; }
+    public double TextSizeAt1440 => TextSizePercent * TextSizeAt100Px / 100.0;
 
-    public int PanelRightGapPercent { get; init; }
+    public const int InfoPanelAreaPercent = 25;
+    public const int InfoPanelLeftPercentMin = 100 - InfoPanelAreaPercent;
+    public const int InfoPanelWidthPercentMin = 8;
+    public const int InfoPanelWidthPercentMax = InfoPanelAreaPercent;
+    public const int InfoPanelHeightPercentMin = 20;
 
-    public int PanelVerticalGapPercent { get; init; }
+    public int InfoPanelLeftPercent { get; init; }
+
+    public int InfoPanelTopPercent { get; init; }
+
+    public int InfoPanelWidthPercent { get; init; }
+
+    public int InfoPanelHeightPercent { get; init; }
+
+    public const int IoListWidthPercentMin = 15;
+
+    public const int IoListWidthPercentMax = 22;
+
+    public const int IoTopPercentMin = 5;
+    public const int IoTopPercentMax = 30;
+    public const int IoBottomPercentMin = 0;
+    public const int IoBottomPercentMax = 30;
+
+    public int IoListWidthPercent { get; init; }
+
+    public int IoTopPercent { get; init; }
+
+    public int IoBottomPercent { get; init; }
 
     public OrgDisplay PanelOrgDisplay { get; init; }
 
@@ -77,6 +98,18 @@ public sealed record AppSettings
     public int BoundaryRight { get; init; }
 
 
+    public const int MiningBoundaryPxMax = 1440;
+    public const int MiningBoundaryHeightPxMin = 40;
+    public const int MiningBoundaryWidthPxMin = 100;
+    public const int MiningBoundaryWidthPxMax = 10000;
+
+    public int MiningBoundaryTopPx { get; init; }
+
+    public int MiningBoundaryBottomPx { get; init; }
+
+    public int MiningBoundaryWidthPx { get; init; }
+
+
     public CpuUsage CpuUsage { get; init; }
 
     public TraceMode DeveloperTrace { get; init; }
@@ -101,6 +134,12 @@ public sealed record AppSettings
 
     public bool DiagnosticView { get; init; }
 
+    public bool NameTrackingDisabled { get; init; }
+
+    public bool NameBracketsDisabled { get; init; }
+
+    public bool InfoPanelDisabled { get; init; }
+
     public bool MiningDisabled { get; init; }
 
     public const int MiningLabelZoomPercentMin = 100;
@@ -121,8 +160,20 @@ public sealed record AppSettings
 
     public string HotkeyToggleOverlay { get; init; } = string.Empty;
 
-    public const int TimedOverlaySecondsMin = 5;
-    public const int TimedOverlaySecondsMax = 30;
+    public const int TimedOverlaySecondsMin = 10;
+    public const int TimedOverlaySecondsMax = 999;
+
+    public const string TimedOverlaySecondsError = "Only 10-999 is accepted.";
+
+    public static bool TryParseTimedSeconds(string? text, out int seconds)
+    {
+        seconds = 0;
+        var trimmed = text?.Trim() ?? string.Empty;
+        if (trimmed.Length is 0 or > 3 || !trimmed.All(char.IsAsciiDigit))
+            return false;
+        seconds = int.Parse(trimmed, System.Globalization.CultureInfo.InvariantCulture);
+        return seconds >= TimedOverlaySecondsMin && seconds <= TimedOverlaySecondsMax;
+    }
 
     public string HotkeyTimedOverlay { get; init; } = string.Empty;
 
@@ -172,6 +223,8 @@ public enum TraceMode
     All,
 
     Reading,
+
+    Mining,
 
     Off,
 }

@@ -615,7 +615,6 @@ public sealed class ReadsWorker
         _states[state.Id] = new PlateState(state.Id, state.BornMs)
         {
             EverNamed = true,
-            NameRead = true,
             ReadsTotal = state.ReadsTotal,
             IgnoredReads = state.IgnoredReads,
             LastReadMs = frameMs,
@@ -648,7 +647,6 @@ public sealed class ReadsWorker
         _states[state.Id] = new PlateState(state.Id, state.BornMs)
         {
             EverNamed = true,
-            NameRead = true,
             ReadsTotal = state.ReadsTotal,
             IgnoredReads = state.IgnoredReads,
             LastReadMs = frameMs,
@@ -697,7 +695,6 @@ public sealed class ReadsWorker
             _states[marker.Id] = new PlateState(marker.Id, known ? state!.BornMs : stamp)
             {
                 EverNamed = true,
-                NameRead = true,
                 ReadsTotal = known ? state!.ReadsTotal : 0,
                 IgnoredReads = known ? state!.IgnoredReads : 0,
             };

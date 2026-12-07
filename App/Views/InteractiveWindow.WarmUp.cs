@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using Iris.App.Services;
 using Iris.Core.Config;
 using Iris.Core.Overlay;
 using Iris.Core.Pipeline;
@@ -24,16 +25,28 @@ public sealed partial class InteractiveWindow
         {
             window.BuildContent();
             window.ShowDossier(new DossierView("WARM_UP_A", "Warm Up", "n/a", identity, orgs.Orgs!, Loading: false, NoteText: string.Empty));
-            var size = new Size(window._root.Width, window._root.Height);
-            window._stage.Measure(size);
-            window._stage.Arrange(new Rect(size));
-            window._stage.UpdateLayout();
+            window.LayOutForWarmUp();
+            window.ShowPage(IoPage.Settings);
+            window.LayOutForWarmUp();
+            window.ShowPage(IoPage.Sound);
+            window.LayOutForWarmUp();
+            window.StartEditor(EditKind.InfoPanel);
+            window.LayOutForWarmUp();
+            window.CancelEditor();
         }
         finally
         {
             window._closing = true;
             window.Close();
         }
+    }
+
+    private void LayOutForWarmUp()
+    {
+        var size = new Size(_root.Width, _root.Height);
+        _stage.Measure(size);
+        _stage.Arrange(new Rect(size));
+        _stage.UpdateLayout();
     }
 
     private sealed class WarmUpHost(AppSettings settings, SocialConfig config) : IInteractiveHost
@@ -67,5 +80,27 @@ public sealed partial class InteractiveWindow
         public void RefreshDossier() { }
 
         public string? NoteFor(string handle) => null;
+
+        public bool ChangeSettings(Func<AppSettings, AppSettings> change) => false;
+
+        public string? HotkeyError(HotkeyAction action) => null;
+
+        public void OpenTraySettings() { }
+
+        public void ReopenOnSettings() { }
+
+        public SoundConfig SoundSettings => SoundConfig.Defaults;
+
+        public bool ChangeSoundSettings(Func<SoundConfig, SoundConfig> change) => false;
+
+        public void PreviewSound(string name) { }
+
+        public void PreviewMasterVolume() { }
+
+        public string? AddUserSound(string path) => null;
+
+        public bool RemoveUserSound(UserSound sound) => false;
+
+        public IReadOnlyList<string> MiningOres() => Array.Empty<string>();
     }
 }

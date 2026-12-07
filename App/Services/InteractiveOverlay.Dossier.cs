@@ -19,6 +19,7 @@ public sealed partial class InteractiveOverlay
     public const int SearchLimit = 10;
 
     private string? _dossierHandle;
+    private string? _lastDossier;
     private MarkerIdentity? _dossierLive;
     private bool _dossierLoading;
     private CancellationTokenSource? _dossierFetch;
@@ -34,16 +35,18 @@ public sealed partial class InteractiveOverlay
         OpenAfterLookUp(handle, live);
     }
 
-    private void OpenAfterLookUp(string handle, MarkerIdentity? live)
+    private void OpenAfterLookUp(string handle, MarkerIdentity? live, bool sound = true)
     {
         if (_window is null)
             return;
         _dossierFetch?.Cancel();
         _dossierHandle = handle;
+        _lastDossier = handle;
         _dossierLive = live;
         _dossierLoading = true;
         Show();
-        _services.Sounds.Play(UiSound.DossierOpen, _services.Settings.SoundVolumePercent);
+        if (sound)
+            _services.Sounds.Play(UiSound.DossierOpen, _services.Settings.SoundVolumePercent);
 
         var fetch = new CancellationTokenSource();
         _dossierFetch = fetch;
@@ -121,7 +124,7 @@ public sealed partial class InteractiveOverlay
         var bracket = model.Brackets[0];
         var identity = new MarkerIdentity(shownHandle, bracket.Kind, bracket.Color, model.Panel[0].Orgs, RsiState.Verified);
         string? record = extra?.ProfileRefreshed is null ? (_dossierLoading ? null : ProfilePageParser.NoCitizenRecord) : extra.CitizenRecord;
-        var note = _services.Notes.Find(shownHandle, record)?.Text ?? string.Empty;
+        var note = DossierNotes.ShownText(_services.Notes.Find(shownHandle, record)?.Text ?? string.Empty, IoDateFormat);
         return new DossierView(shownHandle, extra?.Moniker, record, identity, orgs, _dossierLoading, note,
             extra?.Enlisted, extra?.EnlistedRead ?? false, extra?.LastSeenPlate);
     }
@@ -131,7 +134,7 @@ public sealed partial class InteractiveOverlay
         try
         {
             var record = _services.Database.GetPlayerExtra(handle)?.CitizenRecord;
-            var (_, changed) = _services.Notes.Link(handle, record, DateTimeOffset.Now, _services.Settings.DateFormat);
+            var (_, changed) = _services.Notes.Link(handle, record, DateTimeOffset.Now);
             if (changed)
                 _ = _services.SaveNotesAsync();
         }
@@ -143,7 +146,9 @@ public sealed partial class InteractiveOverlay
 
     public void RefreshDossier() => Show();
 
-    public string? NoteFor(string handle) => _services.Notes.PanelText(handle);
+    private DateFormat IoDateFormat => _window?.OpenedDateFormat ?? _services.Settings.DateFormat;
+
+    public string? NoteFor(string handle) => _services.Notes.PanelText(handle, IoDateFormat);
 
     public bool SaveNote(string handle, string? citizenRecord, string text)
     {
@@ -152,7 +157,7 @@ public sealed partial class InteractiveOverlay
             _window?.ShowMessage($"IRIS: {DossierNotes.FileName} could not be read; notes are not saved.");
             return true;
         }
-        if (!_services.Notes.Set(handle, citizenRecord, text, _services.Clock.UtcNow))
+        if (!_services.Notes.Set(handle, citizenRecord, DossierNotes.StoredText(text, IoDateFormat), _services.Clock.UtcNow))
             return false;
         _ = _services.SaveNotesAsync();
         return true;
@@ -198,7 +203,7 @@ public sealed partial class InteractiveOverlay
             DateTimeOffset? when = seenAt.TryGetValue(handle, out var at) ? at : null;
             if (when is null && cacheReadable)
                 cacheReadable = SearchCache(() => when = _services.Database.GetPlayerExtra(handle)?.LastSeenPlate);
-            hits.Add(new SearchHit(handle, DossierText.SearchTag(when, now, _services.Settings.DateFormat)));
+            hits.Add(new SearchHit(handle, DossierText.SearchTag(when, now, IoDateFormat)));
         }
         return hits;
     }
@@ -262,10 +267,22 @@ public sealed partial class InteractiveOverlay
 
     public void CloseDossier()
     {
+        EndDossier(closing: false);
+        _lastDossier = null;
+    }
+
+    private void EndDossier(bool closing)
+    {
         _dossierFetch?.Cancel();
-        _window?.CloseDossierView();
+        _window?.CloseDossierView(closing);
         _dossierHandle = null;
         _dossierLive = null;
+    }
+
+    private void ReopenLastDossier()
+    {
+        if (_lastDossier is { } handle)
+            OpenAfterLookUp(handle, null, sound: false);
     }
 
     private void CancelLookUp()
@@ -280,6 +297,6 @@ public sealed partial class InteractiveOverlay
     partial void SaveBeforeExit()
     {
         CancelLookUp();
-        CloseDossier();
+        EndDossier(closing: true);
     }
 }

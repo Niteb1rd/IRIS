@@ -243,6 +243,8 @@ public sealed partial class MarkerIndex
         _miningMs = update.FrameMs;
         _miningBy = update.Group;
         _mining = update.State;
+        if (update.State is null)
+            _requests.RemoveAll(r => r.Requester == PipelineGroup.Mining && !r.OneTime);
         if (Trace.Line(_traceNowMs, "idx", "mining") is { } t)
             Trace!.Write(t.Str("grp", update.Group.ToString()).Num("fms", update.FrameMs).Bool("locked", update.State is not null)
                 .Str("label", update.State?.Label).Num("value", update.State?.Value ?? double.NaN, 0).Text());
@@ -437,6 +439,7 @@ public sealed partial class MarkerIndex
             NameRel = update.NameRel,
             PlateRel = update.PlateRel,
             OffsetMs = update.FrameMs,
+            ConfirmedMs = update.FrameMs,
             Post0 = null,
             Post1 = null,
             AgreedMs = update.FrameMs,
@@ -658,6 +661,7 @@ public sealed partial class MarkerIndex
             NameRel = null,
             PlateRel = null,
             OffsetMs = double.NegativeInfinity,
+            ConfirmedMs = double.NegativeInfinity,
             Identity = null,
             IdentityMs = update.FrameMs,
             IdentityBy = update.Group,
@@ -723,9 +727,8 @@ public sealed partial class MarkerIndex
             _endedUnlisted.Add(new EndedMarker(record, update.Reason, _traceNowMs));
         if (!record.MarkedConfirmed || record.Name is not { } name)
             return;
-        var size = record.PlateRel ?? record.Line;
         _session.RemoveAll(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
-        _session.Add(new SessionMemoryEntry(name, size.Width, size.Height, update.FrameMs, update.Reason, record.Height, record.Identity));
+        _session.Add(new SessionMemoryEntry(name, update.FrameMs, update.Reason, record.Height, record.Identity));
         while (_session.Count > _settings.MaxSessionMemory)
             _session.RemoveAt(0);
     }

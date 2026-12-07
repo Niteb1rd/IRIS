@@ -61,8 +61,6 @@ public sealed class PlateState
 
     public bool EverNamed { get; set; }
 
-    public bool NameRead { get; set; }
-
     public int ReadsTotal { get; set; }
 
     public int IgnoredReads { get; set; }

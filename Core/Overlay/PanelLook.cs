@@ -32,9 +32,9 @@ public static class PanelLook
 
     public const double DimOpacity = 0.65;
 
-    public const double DimSolidPx = 20;
+    public const double DimSolidPx = 10;
 
-    public const double DimFadePx = 35;
+    public const double DimFadePx = 17.5;
 
     public const double HaloPx = DimSolidPx + DimFadePx;
 

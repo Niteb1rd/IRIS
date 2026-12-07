@@ -63,7 +63,7 @@ public sealed class ReadPolicy
 
         plate.ReadsTotal++;
         plate.LastReadMs = observation.Ms;
-        var firstName = !plate.NameRead;
+        var firstName = !plate.EverNamed;
         var kind = ReadKind.Unclear;
         string? name = null;
         string? restored = null;
@@ -91,7 +91,6 @@ public sealed class ReadPolicy
                 }
 
                 plate.EverNamed = true;
-                plate.NameRead = true;
                 if (_names.IsNotFound(name))
                     return IgnoreNotFound(plate);
                 kind = _judge.Classify(name) switch

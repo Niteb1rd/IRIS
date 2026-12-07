@@ -108,15 +108,6 @@ public sealed class PipelineStats
         }
     }
 
-    public int B3Ends
-    {
-        get
-        {
-            lock (_gate)
-                return _endConfirmedReads + _endConfirmedNoTracking + _endUnconfirmed;
-        }
-    }
-
     public int Restored
     {
         get
@@ -653,7 +644,7 @@ public sealed class PipelineStats
             return nowMs - _windowStartMs >= everyMs;
     }
 
-    public string TakeSummary(double nowMs, int markersNow, int confirmedNow, int budget, int trackingCapFps = 0, IndexCounts? index = null)
+    public string TakeSummary(double nowMs, int markersNow, int confirmedNow, int budget, IndexCounts? index = null)
     {
         lock (_gate)
         {
@@ -665,7 +656,6 @@ public sealed class PipelineStats
             var confirmedShare = _confirmedAttempts == 0 ? 0.0 : 100.0 * _confirmedFound / _confirmedAttempts;
             var gameRate = LiveStats.FrameRate(_gameFrames, _firstGameFrameMs, _lastGameFrameMs);
             var trackedRate = seconds > 0 ? _trackedFrames / seconds : 0.0;
-            var cap = trackingCapFps > 0 ? $"cap {trackingCapFps}" : "no cap";
             var line = string.Concat(
                 string.Create(inv, $"Live detection: {_scanMs.Count} scans in {seconds:0} s (average {Average(_scanMs):0.0} ms, p95 {LiveStats.Percentile95(_scanMs):0.0} ms, longest scan {Max(_scanMs):0.0} ms; scan region read after publish: average {Average(_scanReadMs):0.0} ms, p95 {LiveStats.Percentile95(_scanReadMs):0.0} ms, {_scanUnavailable} scan ticks without the scan region, {_scanPaused} paused while newborn markers were undecided), scan marker checks (average / p95) {Average(_scanChecksMs):0.0} / {LiveStats.Percentile95(_scanChecksMs):0.0} ms "),
                 string.Create(inv, $"(one check {Average(_checkEachMs):0.00} / {LiveStats.Percentile95(_checkEachMs):0.00} ms, at most {_checksMost} checks a tick), "),
@@ -692,8 +682,8 @@ public sealed class PipelineStats
                 string.Create(inv, $"confirmed plates: distance line found {confirmedShare:0.0} % of {_confirmedAttempts} tracking attempts; template follows {_follows} of {_followEligible} plates' frames that could take one; "),
                 BandText(),
                 string.Create(inv, $"capture: {_captureMethodText}, delay average {Average(_captureDelayMs):0.0} ms, p95 {LiveStats.Percentile95(_captureDelayMs):0.0} ms, late frames {_lateFrames}, worst {_lateWorstMs:0} ms; region readback: {_readbackFull} pictures dropped with every copy batch busy, {_readbackFramesGivenUp} frames given up, {_readbackScansSkipped} scan regions skipped, {_readbackScansGivenUp} given up; "),
-                string.Create(inv, $"game frames ~{gameRate:0}/s, tracked ~{trackedRate:0}/s ({cap}); "),
-                string.Create(inv, $"mining: {_miningSearchMs.Count} searches (average {Average(_miningSearchMs):0.00} ms, p95 {LiveStats.Percentile95(_miningSearchMs):0.00} ms), {_miningLocks} locks, {_miningReadMs.Count} lock reads (average {Average(_miningReadMs):0.00} ms, p95 {LiveStats.Percentile95(_miningReadMs):0.00} ms); "),
+                string.Create(inv, $"game frames ~{gameRate:0}/s, tracked ~{trackedRate:0}/s; "),
+                string.Create(inv, $"mining: {_miningSearchMs.Count} searches (average {Average(_miningSearchMs):0.00} ms, p95 {LiveStats.Percentile95(_miningSearchMs):0.00} ms), {_miningLocks} locks, {_miningReadMs.Count} tracking looks (average {Average(_miningReadMs):0.00} ms, p95 {LiveStats.Percentile95(_miningReadMs):0.00} ms); "),
                 string.Create(inv, $"loss crops: mining {_lossMining} (unsure {_lossMiningUnsure}), {_lossOverCap} over the folder cap; "),
                 IndexText(index),
                 CpuText(seconds * 1000.0));

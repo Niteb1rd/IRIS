@@ -48,6 +48,28 @@ public interface IInteractiveHost
     void RefreshDossier();
 
     string? NoteFor(string handle);
+
+    bool ChangeSettings(Func<AppSettings, AppSettings> change);
+
+    string? HotkeyError(HotkeyAction action);
+
+    void OpenTraySettings();
+
+    void ReopenOnSettings();
+
+    SoundConfig SoundSettings { get; }
+
+    bool ChangeSoundSettings(Func<SoundConfig, SoundConfig> change);
+
+    void PreviewSound(string name);
+
+    void PreviewMasterVolume();
+
+    string? AddUserSound(string path);
+
+    bool RemoveUserSound(UserSound sound);
+
+    IReadOnlyList<string> MiningOres();
 }
 
 public sealed record DossierView(string Handle, string? Moniker, string? CitizenRecord, MarkerIdentity Identity, IReadOnlyList<OrgMembership> Orgs, bool Loading, string NoteText,
@@ -68,6 +90,7 @@ public sealed partial class InteractiveWindow : Window
     private readonly Canvas _root = new();
     private readonly Grid _stage = new();
     private readonly LayoutClock _layout = new();
+    private readonly AppSettings _opened;
     private TextBlock? _message;
     private int _rowCharsPerLine = 1;
     private bool _closing;
@@ -76,6 +99,7 @@ public sealed partial class InteractiveWindow : Window
     public InteractiveWindow(IInteractiveHost host, PixelRect gameBounds, IReadOnlyList<RosterEntry> roster)
     {
         _host = host;
+        _opened = host.Settings;
         _bounds = gameBounds;
         _roster = roster;
 
@@ -90,6 +114,7 @@ public sealed partial class InteractiveWindow : Window
         Content = _stage;
         _curveDepth = ScreenCurve.DepthFor(host.Settings.UiCurvePercent);
         _listHost.Clock = _layout;
+        _railHost.Clock = _layout;
         _dossierHost.Clock = _layout;
 
         SourceInitialized += OnSourceInitialized;
@@ -97,7 +122,7 @@ public sealed partial class InteractiveWindow : Window
         PreviewMouseDown += OnPreviewMouseDown;
         Deactivated += (_, _) =>
         {
-            if (!_host.IsOpening)
+            if (!_host.IsOpening && !IsShowingDialog)
                 RequestExit(returnToGame: false);
         };
         Closing += OnClosing;
@@ -122,7 +147,9 @@ public sealed partial class InteractiveWindow : Window
 
     public double Scale { get; private set; } = 1.0;
 
-    public bool IsTyping => Keyboard.FocusedElement is TextBox;
+    public bool IsTyping => Keyboard.FocusedElement is TextBox and not HotkeyBox;
+
+    public DateFormat OpenedDateFormat => _opened.DateFormat;
 
     public void CloseQuietly()
     {
@@ -158,6 +185,11 @@ public sealed partial class InteractiveWindow : Window
 
     public void ShowMessage(string text)
     {
+        if (IsEditing)
+        {
+            ShowEditorError(text);
+            return;
+        }
         if (_message is null)
             return;
         _message.Text = text;
@@ -219,14 +251,18 @@ public sealed partial class InteractiveWindow : Window
         _root.Width = _bounds.Width / Scale;
         _root.Height = _bounds.Height / Scale;
         PlaceHosts();
+        BuildRail();
         BuildList();
-        ShowSearchButton();
+        BuildSearch();
+        ShowBlankDossier();
         ShowContent();
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.IsRepeat || e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None)
+        if (EditorKey(e))
+            return;
+        if (e.IsRepeat || e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None || Keyboard.FocusedElement is HotkeyBox { IsCapturing: true })
             return;
         e.Handled = true;
         RequestExit(returnToGame: true);
@@ -272,16 +308,16 @@ public sealed partial class InteractiveWindow : Window
     }
 
 
-    public double FontPx => PanelLayout.ScaledTextSize(_host.Settings.PanelTextSize, _bounds.Height);
+    public double FontPx => PanelLayout.ScaledTextSize(_opened.TextSizeAt1440, _bounds.Height);
 
     public (double Left, double Top, double Width, double Bottom) PanelPx()
-        => DossierText.PanelArea(_host.Settings, _bounds.Width, _bounds.Height);
+        => DossierText.PanelArea(_opened, _bounds.Width, _bounds.Height);
 
     private double Look => PanelLook.Scale(_bounds.Height) / Scale;
 
-    private Color AccentColour => GlassParts.AccentColour(_host.Settings.UiAccentColor);
+    private Color AccentColour => GlassParts.AccentColour(_opened.UiAccentColor);
 
-    private Brush AccentBrush => GlassParts.AccentAt(_host.Settings.UiAccentColor, 1);
+    private Brush AccentBrush => GlassParts.AccentAt(_opened.UiAccentColor, 1);
 
     public TextBlock Text(string text, double sizePx, Brush? brush = null, bool regular = false) => new CutTextBlock
     {
@@ -304,9 +340,11 @@ public sealed partial class InteractiveWindow : Window
 
         var content = new DockPanel { LastChildFill = true };
 
-        var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        titles.Children.Add(Text("INTERACTIVE OVERLAY", font));
-        titles.Children.Add(Text("Toggle: " + KeyText(_host.Settings.HotkeyInteractiveOverlay), font * HeaderSubtitleScale, GlassParts.SecondaryBrush, regular: true));
+        var titles = Text("IRIS", font * DossierTitleScale);
+        titles.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+        titles.LineHeight = HeaderTextHeight(font);
+        titles.VerticalAlignment = VerticalAlignment.Center;
+        titles.ToolTip = "Toggle: " + KeyText(_host.Settings.HotkeyInteractiveOverlay);
         var pillHeight = font * PillLines / Scale;
         var close = GlassParts.CloseButton(pillHeight * 0.72, "Close and save", () => RequestExit(returnToGame: true));
         var header = GlassParts.Pill(titles, close, pillHeight, look, AccentColour);
@@ -321,10 +359,6 @@ public sealed partial class InteractiveWindow : Window
         _message.Margin = new Thickness(0, 0, 0, gap);
         DockPanel.SetDock(_message, Dock.Top);
         content.Children.Add(_message);
-
-        _searchHost = new Border { Background = GlassParts.SearchPillBrush, CornerRadius = new CornerRadius(font * 1.1 / Scale), Margin = new Thickness(0, 0, 0, gap) };
-        DockPanel.SetDock(_searchHost, Dock.Top);
-        content.Children.Add(_searchHost);
 
         var rows = new StackPanel();
         _listRows = rows;
@@ -435,7 +469,7 @@ public sealed partial class InteractiveWindow : Window
     private void PaintRow(Border row, RosterEntry entry, bool hover)
     {
         var selected = _view is not null && string.Equals(_view.Handle, entry.Handle, StringComparison.OrdinalIgnoreCase);
-        var settings = _host.Settings;
+        var settings = _opened;
         var fill = selected ? GlassParts.AccentAt(settings.UiAccentColor, PanelLook.SelectedFillOpacity) : hover ? GlassParts.BoxHoverBrush : GlassParts.BoxBrush;
         row.Background = GlassParts.EdgeFill(_host.IdentityOf(entry).Color, row.CornerRadius.TopLeft, fill);
         row.BorderBrush = selected ? GlassParts.AccentAt(settings.UiAccentColor, PanelLook.SelectedRingOpacity) : Brushes.Transparent;

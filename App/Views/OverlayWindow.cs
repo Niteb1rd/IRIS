@@ -9,7 +9,6 @@ using System.Windows.Threading;
 using Iris.App.Services;
 using Iris.Core.Overlay;
 using Iris.Core.Config;
-using Iris.Core.Mining;
 using Iris.Core.Pipeline;
 
 namespace Iris.App.Views;
@@ -18,7 +17,6 @@ public sealed class OverlayWindow : IDisposable
 {
     private const int MaxFailuresShown = 3;
 
-    private readonly OverlayLayer _layer;
     private readonly Action<string>? _warn;
     private readonly OverlayPainter _painter;
     private LayeredWindow? _window;
@@ -35,7 +33,7 @@ public sealed class OverlayWindow : IDisposable
     private OverlayModel? _model;
     private AppSettings? _settings;
     private string? _toast;
-    private readonly PanelEntryMotion? _motion;
+    private readonly PanelEntryMotion _motion = new();
     private DispatcherTimer? _motionTimer;
     private bool _motionFrame;
 
@@ -46,14 +44,11 @@ public sealed class OverlayWindow : IDisposable
     private int _targetWidth;
     private int _targetHeight;
 
-    public OverlayWindow(OverlayLayer layer, Action<string>? warn = null, bool visibleInCapture = false)
+    public OverlayWindow(Action<string>? warn = null, bool visibleInCapture = false)
     {
-        _layer = layer;
         _warn = warn;
         _visibleInCapture = visibleInCapture;
-        _painter = new OverlayPainter { Layer = layer };
-        if (layer == OverlayLayer.Panel)
-            _motion = new PanelEntryMotion();
+        _painter = new OverlayPainter();
     }
 
     private bool IsShown => _window is { IsShown: true };
@@ -94,14 +89,14 @@ public sealed class OverlayWindow : IDisposable
         }
         catch (Exception ex) when (ex is Win32Exception or DllNotFoundException or EntryPointNotFoundException or MarshalDirectiveException)
         {
-            Fail($"The {_layer} overlay window could not be created ({ex.Message})");
+            Fail($"The panel overlay window could not be created ({ex.Message})");
             return false;
         }
 
         _excluded = CaptureExclusion.Apply(Handle, _visibleInCapture);
         if (!_excluded && !_visibleInCapture)
         {
-            _warn?.Invoke($"The {_layer} overlay window could not be excluded from screen capture; it shows in screenshots and recordings");
+            _warn?.Invoke($"The panel overlay window could not be excluded from screen capture; it shows in screenshots and recordings");
         }
 
         return true;
@@ -123,7 +118,7 @@ public sealed class OverlayWindow : IDisposable
 
         _excluded = CaptureExclusion.Apply(Handle, _visibleInCapture);
         if (!_excluded && !_visibleInCapture)
-            _warn?.Invoke($"The {_layer} overlay window could not be excluded from screen capture; it shows in screenshots and recordings");
+            _warn?.Invoke($"The panel overlay window could not be excluded from screen capture; it shows in screenshots and recordings");
     }
 
     public void Present(OverlayModel model, PixelRect bounds, AppSettings settings, string? toast = null)
@@ -144,16 +139,14 @@ public sealed class OverlayWindow : IDisposable
         _settings = settings;
         _toast = toast;
 
-        var showsPanel = _layer is OverlayLayer.All or OverlayLayer.Panel;
         var now = (long)StopwatchClock.Shared.NowMs;
-        var entries = _motion?.Entries(model.Panel, now) ?? model.Panel;
-        var layout = showsPanel ? PanelLayout.Compute(entries, bounds.Width, bounds.Height, settings, model.Note, toast) : PanelLayoutResult.Empty;
+        var entries = _motion.Entries(model.Panel, now);
+        var layout = PanelLayout.Compute(entries, bounds.Width, bounds.Height, settings, model.Note, toast, header: true);
 
         _painter.Motion = _motion;
         _painter.NowMs = now;
-        _painter.MiningScale = settings.MiningLabelZoomPercent / 100.0;
         _painter.Accent = settings.UiAccentColor;
-        var fit = Fit(model, layout, bounds);
+        var fit = Fit(layout, bounds);
         if (fit.IsEmpty)
         {
             HideWindow();
@@ -165,7 +158,7 @@ public sealed class OverlayWindow : IDisposable
         if (!EnsureWindow())
             return;
 
-        _painter.SetContent(model, layout, fit, bounds.Height);
+        _painter.SetContent(layout, fit, bounds.Height);
         _retryUpdate = false;
         if (!Update())
         {
@@ -173,7 +166,7 @@ public sealed class OverlayWindow : IDisposable
             _updateFailures++;
             if (_updateFailures >= MaxFailuresShown && IsShown)
             {
-                _warn?.Invoke($"The {_layer} overlay could not be updated {_updateFailures} times in a row; it is hidden until it works again");
+                _warn?.Invoke($"The panel overlay could not be updated {_updateFailures} times in a row; it is hidden until it works again");
                 HideOverlay();
             }
 
@@ -193,7 +186,7 @@ public sealed class OverlayWindow : IDisposable
 
     private void KeepMoving(long now)
     {
-        if (_motion is null || !_motion.IsMoving(now))
+        if (!_motion.IsMoving(now))
         {
             _motionTimer?.Stop();
             return;
@@ -218,7 +211,7 @@ public sealed class OverlayWindow : IDisposable
 
     public void HideOverlay()
     {
-        _motion?.Settle();
+        _motion.Settle();
         HideWindow();
     }
 
@@ -246,7 +239,7 @@ public sealed class OverlayWindow : IDisposable
             if (!_updateFailedLogged)
             {
                 _updateFailedLogged = true;
-                _warn?.Invoke($"The {_layer} overlay window's bitmap could not be made ({surfaceWidth}x{surfaceHeight}); it is tried again at the next change");
+                _warn?.Invoke($"The panel overlay window's bitmap could not be made ({surfaceWidth}x{surfaceHeight}); it is tried again at the next change");
             }
 
             return false;
@@ -274,7 +267,7 @@ public sealed class OverlayWindow : IDisposable
             if (!_updateFailedLogged)
             {
                 _updateFailedLogged = true;
-                _warn?.Invoke($"The {_layer} overlay could not be drawn ({ex.GetType().Name}: {ex.Message}); it is tried again at the next change");
+                _warn?.Invoke($"The panel overlay could not be drawn ({ex.GetType().Name}: {ex.Message}); it is tried again at the next change");
             }
 
             _target = null;
@@ -288,7 +281,7 @@ public sealed class OverlayWindow : IDisposable
         if (!_updateFailedLogged)
         {
             _updateFailedLogged = true;
-            _warn?.Invoke($"Windows refused to update the {_layer} overlay window (UpdateLayeredWindow failed); it is tried again at the next change");
+            _warn?.Invoke($"Windows refused to update the panel overlay window (UpdateLayeredWindow failed); it is tried again at the next change");
         }
 
         return false;
@@ -307,38 +300,22 @@ public sealed class OverlayWindow : IDisposable
         catch (Exception ex) when (ex is OpenCvSharp.OpenCVException or OpenCvSharp.OpenCvSharpException or DllNotFoundException or ArgumentException)
         {
             _curveFailed = true;
-            _warn?.Invoke($"The {_layer} overlay could not be bent onto the curved glass ({ex.GetType().Name}: {ex.Message}); it is drawn flat");
+            _warn?.Invoke($"The panel overlay could not be bent onto the curved glass ({ex.GetType().Name}: {ex.Message}); it is drawn flat");
             return false;
         }
     }
 
-    private double CurveDepth() => _layer == OverlayLayer.Panel && _settings is { } settings ? ScreenCurve.DepthFor(settings.UiCurvePercent) : 0;
+    private double CurveDepth() => _settings is { } settings ? ScreenCurve.DepthFor(settings.UiCurvePercent) : 0;
 
     private static int Bucket(int size) => (size + LiveSettings.SurfaceBucketPx - 1) / LiveSettings.SurfaceBucketPx * LiveSettings.SurfaceBucketPx;
 
     private bool SameContent(OverlayModel model) =>
-        _model is not null && _layer switch
-        {
-            OverlayLayer.Panel => ReferenceEquals(model.Panel, _model.Panel) && model.Note == _model.Note,
-            OverlayLayer.Mining => Equals(model.Mining, _model.Mining),
-            _ => ReferenceEquals(model, _model),
-        };
+        _model is not null && ReferenceEquals(model.Panel, _model.Panel) && model.Note == _model.Note;
 
-    private PixelRect Fit(OverlayModel model, PanelLayoutResult layout, PixelRect bounds)
+    private PixelRect Fit(PanelLayoutResult layout, PixelRect bounds)
     {
         var whole = new PixelRect(0, 0, bounds.Width, bounds.Height);
-        if (_layer == OverlayLayer.All)
-            return model.IsEmpty && layout.IsEmpty ? default : whole;
-
         var parts = new List<PixelRect>();
-        if (_layer == OverlayLayer.Mining)
-        {
-            if (model.Mining is not { } label)
-                return default;
-            var box = OverlayPainter.MiningLayout(label, _painter.MiningScale).Box;
-            return OverlayWindowFit.Choose(_fit.IsEmpty ? null : _fit, new PixelRect(box.X, box.Y, box.Width, box.Height), whole, 4.0);
-        }
-
         if (!layout.Frame.IsEmpty)
             parts.Add(OverlayWindowFit.Inflate(layout.Frame, PanelLook.HaloPx * PanelLook.Scale(bounds.Height) + ScreenCurve.MaxShiftPx(bounds.Width, CurveDepth())));
 

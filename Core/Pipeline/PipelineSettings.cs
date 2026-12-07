@@ -178,6 +178,10 @@ public sealed record PipelineSettings
 
     public double FollowJumpLines { get; init; } = 0.75;
 
+    public double FollowCarryLines { get; init; } = 0.15;
+
+    public double FollowCarryPull { get; init; } = 0.2;
+
     public int FollowCutMinWidthPx { get; init; } = 8;
 
     public int FollowCutMinHeightPx { get; init; } = 4;
@@ -353,6 +357,8 @@ public sealed record PipelineSettings
             return "The pixel read path needs UnnamedFastReads >= 1, 0 < UnnamedReadHz <= PlateHz, a margin of at least 0 and positive window and match sizes.";
         if (MaxConfirmedPlates < 1 || !(ConfirmedCapMarginLines >= 0) || BirthPauseUndecided < 1 || !(BirthDecideMs > 0))
             return "MaxConfirmedPlates and BirthPauseUndecided must be at least 1, ConfirmedCapMarginLines at least 0 and BirthDecideMs above 0.";
+        if (!(FollowCarryLines >= 0) || !(FollowCarryPull >= 0 && FollowCarryPull <= 1))
+            return "FollowCarryLines must not be negative and FollowCarryPull must lie in [0, 1].";
         if (FollowEvery < 1 || !(FollowMarginLines >= 0) || !(FollowMinScore > 0 && FollowMinScore <= 1) || !(FollowMaxDrop >= 0) || !(FollowMaxAgeMs > 0) || !(FollowJumpLines > 0))
             return "The template follow needs FollowEvery >= 1, FollowMinScore in (0, 1], a positive age and jump limit and no negative margin or drop.";
         if (!(StoppedFollowAboveLines >= 0) || !(StoppedFollowPadLines >= 0) || !(StoppedRecutMinScore > 0 && StoppedRecutMinScore <= 1))

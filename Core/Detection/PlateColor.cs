@@ -4,7 +4,6 @@ namespace Iris.Core.Detection;
 public enum PlateColor
 {
     White,
-    Blue,
     Green,
     Red,
 }
@@ -22,12 +21,6 @@ public sealed record PlateColorSettings
     public double RedHueFrom { get; init; } = 330.0;
 
     public double RedHueTo { get; init; } = 40.0;
-
-    public double BlueHueFrom { get; init; } = 195.0;
-
-    public double BlueHueTo { get; init; } = 270.0;
-
-    public double BlueSaturation { get; init; } = 0.25;
 
     public static PlateColorSettings Default { get; } = new();
 }
@@ -50,8 +43,6 @@ public static class PlateColors
                 return PlateColor.Red;
         }
 
-        if (p.BlueHueFrom <= hue && hue < p.BlueHueTo && saturation >= p.BlueSaturation)
-            return PlateColor.Blue;
         return PlateColor.White;
     }
 }
