@@ -11,6 +11,19 @@ public readonly record struct BoxCorners(Point2d TopLeft, Point2d TopRight, Poin
 
     public double Height => (Distance(TopLeft, BottomLeft) + Distance(TopRight, BottomRight)) / 2.0;
 
+    public double TurnDegrees
+    {
+        get
+        {
+            var (tx, ty) = Unit(TopRight.X - TopLeft.X, TopRight.Y - TopLeft.Y);
+            var (bx, by) = Unit(BottomRight.X - BottomLeft.X, BottomRight.Y - BottomLeft.Y);
+            var (x, y) = (tx + bx, ty + by);
+            return x == 0.0 && y == 0.0 ? double.NaN : Math.Atan2(y, x) * 180.0 / Math.PI;
+        }
+    }
+
+    public double[] Coordinates() => [TopLeft.X, TopLeft.Y, TopRight.X, TopRight.Y, BottomRight.X, BottomRight.Y, BottomLeft.X, BottomLeft.Y];
+
     public BoxCorners Offset(double dx, double dy) =>
         new(Shift(TopLeft, dx, dy), Shift(TopRight, dx, dy), Shift(BottomRight, dx, dy), Shift(BottomLeft, dx, dy));
 
@@ -37,6 +50,12 @@ public readonly record struct BoxCorners(Point2d TopLeft, Point2d TopRight, Poin
     private static bool In(Point2d p, int width, int height) => p.X >= -0.5 && p.Y >= -0.5 && p.X <= width - 0.5 && p.Y <= height - 0.5;
 
     private static Point2d Shift(Point2d p, double dx, double dy) => new(p.X + dx, p.Y + dy);
+
+    private static (double X, double Y) Unit(double x, double y)
+    {
+        var length = Math.Sqrt(x * x + y * y);
+        return length > 0.0 ? (x / length, y / length) : (0.0, 0.0);
+    }
 
     private static double Distance(Point2d a, Point2d b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 }

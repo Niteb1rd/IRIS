@@ -22,7 +22,7 @@ public static class TraceSinkExtensions
 
 public static class TraceChannels
 {
-    private static bool IsRunFrame(string ev) => ev is "session" or "run_start" or "run_stop" or "rates" or "trace" or "unavailable";
+    private static bool IsRunFrame(string ev) => ev is "session" or "run_start" or "run_stop" or "rates" or "trace" or "pacing" or "unavailable" or "method";
 
     public static bool Takes(TraceMode mode, string thread, string ev) => mode switch
     {
@@ -104,6 +104,20 @@ public sealed class TraceLine
         Number(box.Y, 1)._text.Append(',');
         Number(box.Width, 1)._text.Append(',');
         Number(box.Height, 1)._text.Append(']');
+        return this;
+    }
+
+    public TraceLine Numbers(string name, ReadOnlySpan<double> values, int decimals = 1)
+    {
+        Field(name)._text.Append('[');
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (i > 0)
+                _text.Append(',');
+            Number(values[i], decimals);
+        }
+
+        _text.Append(']');
         return this;
     }
 

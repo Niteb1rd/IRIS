@@ -2,14 +2,20 @@ using OpenCvSharp;
 
 namespace Iris.Core.Mining;
 
+public enum LabelStage
+{
+    Held,
+
+    Slow,
+
+    Fast,
+}
+
 public sealed class LabelPlace
 {
-    private const int MaxLooks = 64;
-
     private readonly MiningSettings _settings;
     private readonly List<(Point2d Centre, double Ms)> _looks = new();
     private double _movingMs = double.NegativeInfinity;
-    private double _slowSinceMs = double.NegativeInfinity;
 
     public LabelPlace(MiningSettings settings) => _settings = settings;
 
@@ -17,16 +23,27 @@ public sealed class LabelPlace
 
     public (double X, double Y) Velocity { get; private set; }
 
-    public bool Fast { get; private set; }
+    public LabelStage Stage { get; private set; }
+
+    public bool Fast => Stage == LabelStage.Fast;
 
     public void Reset()
     {
         _looks.Clear();
         Place = new Point2d(double.NaN, double.NaN);
         Velocity = (0.0, 0.0);
-        Fast = false;
+        Stage = LabelStage.Held;
         _movingMs = double.NegativeInfinity;
-        _slowSinceMs = double.NegativeInfinity;
+    }
+
+    public void Stop(Point2d at)
+    {
+        if (!double.IsFinite(at.X) || !double.IsFinite(at.Y) || _looks.Count == 0)
+            return;
+        Place = at;
+        Velocity = (0.0, 0.0);
+        if (Stage == LabelStage.Fast)
+            Stage = LabelStage.Slow;
     }
 
     public void Add(Point2d centre, double ms, int windowHeight, double digitHeight)
@@ -39,57 +56,66 @@ public sealed class LabelPlace
         if (_looks.Count > 0 && ms - previousMs > _settings.PoseResetMs)
             Reset();
         _looks.Add((centre, ms));
-        var keep = Math.Max(Math.Max(1, _settings.LabelMedianLooks), Math.Max(2, _settings.LabelFastLooks));
-        while (_looks.Count > MaxLooks || (_looks.Count > keep && ms - _looks[0].Ms > _settings.LabelSlowFitMs))
+        var keep = Math.Max(3, Math.Max(_settings.LabelSlowLooks, Math.Max(_settings.LabelFastLooks, _settings.LabelMedianLooks)));
+        while (_looks.Count > keep)
             _looks.RemoveAt(0);
         if (_looks.Count == 1)
         {
             Place = centre;
             Velocity = (0.0, 0.0);
-            Fast = false;
-            _slowSinceMs = ms;
+            Stage = LabelStage.Held;
             return;
         }
 
         var scale = windowHeight > 0 ? windowHeight / 1440.0 : 1.0;
         var band = _settings.LabelDeadBandPx * scale;
+        var fastPx = _settings.LabelFastPx * scale;
         var maxOff = _settings.LabelFitMaxLines * (double.IsFinite(digitHeight) ? Math.Max(1.0, digitHeight) : 1.0);
-        var median = Median(_settings.LabelMedianLooks);
-        if (!Fast && Distance(median, Place) > band)
+        var jump = Distance(centre, Place);
+
+        if (Stage != LabelStage.Fast && jump > fastPx)
         {
-            Fast = true;
+            Stage = LabelStage.Fast;
             _movingMs = ms;
+            Place = centre;
+            Velocity = Speed(2);
+            return;
         }
 
-        if (Fast)
+        if (Stage == LabelStage.Fast)
         {
-            var fit = Fit(Math.Max(0, _looks.Count - Math.Max(2, _settings.LabelFastLooks)), maxOff);
-            (Place, Velocity) = fit is { } line ? (line.End, line.Velocity) : (median, (0.0, 0.0));
-            var speed = Math.Sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
-            if (speed >= _settings.LabelFastMinSpeed * scale || Distance(median, Place) > band)
+            var (place, velocity) = Fit(Math.Max(0, _looks.Count - Math.Max(2, _settings.LabelFastLooks)), maxOff) ?? (centre, Speed(3));
+            if (jump > fastPx || Math.Sqrt(velocity.X * velocity.X + velocity.Y * velocity.Y) >= _settings.LabelFastMinSpeed * scale)
                 _movingMs = ms;
             if (ms - _movingMs <= _settings.LabelFastHoldMs)
+            {
+                Place = place;
+                Velocity = velocity;
                 return;
-            Fast = false;
-            _slowSinceMs = ms;
+            }
+
+            Stage = LabelStage.Slow;
         }
 
-        var velocity = SlowVelocity(maxOff);
-        var target = new Point2d(median.X + velocity.X * _settings.LabelDriftMs, median.Y + velocity.Y * _settings.LabelDriftMs);
-        var share = 1.0 - Math.Exp(-(ms - previousMs) / Math.Max(1e-6, _settings.LabelDriftMs));
+        if (Stage == LabelStage.Held && Distance(Median(_settings.LabelMedianLooks), Place) > band)
+            Stage = LabelStage.Slow;
+        Velocity = (0.0, 0.0);
+        if (Stage != LabelStage.Slow)
+            return;
+
+        var target = Median(_settings.LabelSlowLooks);
+        var share = 1.0 - Math.Exp(-(ms - previousMs) / Math.Max(1e-6, _settings.LabelSlowMs));
         Place = new Point2d(Place.X + share * (target.X - Place.X), Place.Y + share * (target.Y - Place.Y));
-        Velocity = velocity;
+        if (Distance(Place, target) <= _settings.LabelArrivePx * scale)
+            Stage = LabelStage.Held;
     }
 
-    private (double X, double Y) SlowVelocity(double maxOff)
+    private (double X, double Y) Speed(int n)
     {
-        var newest = _looks[^1].Ms;
-        var first = _looks.Count;
-        while (first > 0 && _looks[first - 1].Ms >= _slowSinceMs && newest - _looks[first - 1].Ms <= _settings.LabelSlowFitMs)
-            first--;
-        if (_looks.Count - first < Math.Max(2, _settings.LabelFastLooks))
-            return (0.0, 0.0);
-        return Fit(first, maxOff) is { } line ? line.Velocity : (0.0, 0.0);
+        var first = _looks[Math.Max(0, _looks.Count - Math.Max(2, n))];
+        var (last, lastMs) = _looks[^1];
+        var span = lastMs - first.Ms;
+        return span > 0.0 ? ((last.X - first.Centre.X) / span, (last.Y - first.Centre.Y) / span) : (0.0, 0.0);
     }
 
     private Point2d Median(int n)

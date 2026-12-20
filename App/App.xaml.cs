@@ -118,7 +118,7 @@ public partial class App : Application
 
         void RequestBorderlessCapture()
         {
-            if (services.Settings.HideCaptureBorder && services.Settings.CaptureMethod == CaptureMethod.WindowCapture)
+            if (services.Settings.HideCaptureBorder && CaptureChoice.Of(services.Settings, CapturePacing.IsSupported).Method == CaptureMethod.WindowCapture)
                 CaptureBorder.RequestAccess(text => services.Log.Write(services.Clock.UtcNow, text));
         }
         services.SettingsApplied += (_, _) => RequestBorderlessCapture();

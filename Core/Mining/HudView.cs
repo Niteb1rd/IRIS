@@ -24,6 +24,50 @@ public static class HudView
         return box.Offset(centre.X - box.Centre.X, centre.Y - box.Centre.Y);
     }
 
+    public static Point2d RowDirection(Point2d at, int windowWidth, int windowHeight, double focal, double elevationDegrees)
+    {
+        if (View.At(at, windowWidth, windowHeight, focal, elevationDegrees) is not { } view)
+            return new Point2d(1.0, 0.0);
+        var (u, _) = view.Axes();
+        var length = Math.Sqrt(u.X * u.X + u.Y * u.Y);
+        return length > 0.0 ? new Point2d(u.X / length, u.Y / length) : new Point2d(1.0, 0.0);
+    }
+
+    public static (double Turn, double Slant)? TurnSlant(Point2d at, int windowWidth, int windowHeight, double focal, double elevationDegrees)
+    {
+        if (View.At(at, windowWidth, windowHeight, focal, elevationDegrees) is not { } view)
+            return null;
+        var (u, v) = view.Axes();
+        if ((u.X == 0.0 && u.Y == 0.0) || (v.X == 0.0 && v.Y == 0.0))
+            return null;
+        var turn = Math.Atan2(u.Y, u.X) * 180.0 / Math.PI;
+        var (px, py) = (-u.Y, u.X);
+        return (turn, Math.Atan2(px * v.Y - py * v.X, px * v.X + py * v.Y) * 180.0 / Math.PI);
+    }
+
+    public static double[]? Rectify(Point2d at, int windowWidth, int windowHeight, double focal, double elevationDegrees)
+    {
+        if (View.At(at, windowWidth, windowHeight, focal, elevationDegrees) is not { } view)
+            return null;
+        var (u, v) = view.Axes();
+        var lu = Math.Sqrt(u.X * u.X + u.Y * u.Y);
+        var lv = Math.Sqrt(v.X * v.X + v.Y * v.Y);
+        if (!(lu > 0.0) || !(lv > 0.0))
+            return null;
+        var w0 = view.R20 / lu;
+        var w1 = view.R21 / lv;
+        var w2 = view.R22 - view.T * view.R21;
+        if (!(w2 > 1e-6))
+            return null;
+        var x0 = view.F * view.R00 / lu + view.Cx * w0;
+        var x1 = view.Cx * w1;
+        var x2 = view.F * view.R02 + view.Cx * w2;
+        var y0 = view.F * view.R10 / lu + view.Cy * w0;
+        var y1 = view.F * view.R11 / lv + view.Cy * w1;
+        var y2 = view.F * (view.R12 - view.T * view.R11) + view.Cy * w2;
+        return [x0 / w2, x1 / w2, x2 / w2, y0 / w2, y1 / w2, y2 / w2, w0 / w2, w1 / w2, 1.0];
+    }
+
     private readonly record struct View(double Cx, double Cy, double F, double T, double R00, double R02, double R10, double R11, double R12, double R20, double R21, double R22)
     {
         public static View? At(Point2d at, int windowWidth, int windowHeight, double focal, double elevationDegrees)

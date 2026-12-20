@@ -139,6 +139,8 @@ public sealed partial class WgcFrameSource
         var hideBorder = HideBorder;
         _borderless = CaptureBorder.WantsBorderless(hideBorder);
         CaptureBorder.Apply(session, hideBorder, _borderless, Log);
+        _everyFrameWanted = EveryFrame;
+        MinUpdateMs = CapturePacing.Apply(session, _everyFrameWanted, Log);
         session.StartCapture();
         return null;
     }

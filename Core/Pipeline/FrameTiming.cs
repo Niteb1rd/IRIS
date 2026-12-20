@@ -8,17 +8,19 @@ public sealed class TrackingSchedule
 
     public bool Offer(double frameMs, double capHz)
     {
-        var period = 1000.0 / capHz;
-        if (double.IsNaN(_nextAllowed))
-        {
-            _nextAllowed = frameMs + period;
-            return true;
-        }
-
-        if (frameMs < _nextAllowed - PipelineSettings.SlackMs(period))
+        if (!Due(frameMs, capHz))
             return false;
-        _nextAllowed = Math.Max(_nextAllowed + period, frameMs - period);
+        Take(frameMs, capHz);
         return true;
+    }
+
+    public bool Due(double frameMs, double capHz) =>
+        double.IsNaN(_nextAllowed) || frameMs >= _nextAllowed - PipelineSettings.SlackMs(1000.0 / capHz);
+
+    public void Take(double frameMs, double capHz)
+    {
+        var period = 1000.0 / capHz;
+        _nextAllowed = double.IsNaN(_nextAllowed) ? frameMs + period : Math.Max(_nextAllowed + period, frameMs - period);
     }
 }
 

@@ -123,19 +123,24 @@ public sealed partial class LiveDetectionService
         _environment = null;
         _runStartMs = now;
         _anyFrameThisRun = false;
+        _lastAskMs = double.NaN;
+        _pacingNoted = false;
         _running = true;
         var bounds = gate.Bounds;
         _notedCpuUsage = _services.Settings.CpuUsage;
-        TraceRunStart(bounds);
+        var colourSpace = DisplayHdr.ColourSpaceOf(gate.Handle);
+        TraceRunStart(bounds, colourSpace);
         if (!AppVersion.Diagnostics)
         {
-            Log("Live detection started");
+            Log("Live detection started (HDR " + DisplayHdr.Text(colourSpace) + ")");
             return;
         }
+
         Log(string.Format(
             CultureInfo.InvariantCulture,
-            "Live detection started (game window {0:0}x{1:0}; CPU Usage {2}: {3}, at most {4} plate reads per tick, markers tracked on every new frame of the game, brackets drawn at monitor refresh)",
-            bounds.Width, bounds.Height, AppSettingsToml.CpuUsageText(_services.Settings.CpuUsage), PipelineRates.Of(Rated(_services.Settings.CpuUsage)).Describe(), _pipe.MaxReadsPerTick));
+            "Live detection started (game window {0:0}x{1:0}; CPU Usage {2}: {3}, at most {4} plate reads per tick, markers tracked on every new frame of the game, brackets drawn at monitor refresh; HDR {5}, DXGI colour space {6})",
+            bounds.Width, bounds.Height, AppSettingsToml.CpuUsageText(_services.Settings.CpuUsage), PipelineRates.Of(Rated(_services.Settings.CpuUsage)).Describe(), _pipe.MaxReadsPerTick,
+            DisplayHdr.Text(colourSpace), colourSpace));
     }
 
     private void StopRun(double now)
@@ -177,20 +182,27 @@ public sealed partial class LiveDetectionService
         NoteTraceMode();
         NoteCpuUsage();
         var source = EnsureSource();
+        var comparing = false;
         if (source is WgcFrameSource wgc)
         {
             wgc.HideBorder = _services.Settings.HideCaptureBorder;
             wgc.UseCopyQueue = _services.Settings.CaptureCopyQueue;
+            wgc.EveryFrame = _services.Settings.CaptureEveryFrame;
+            wgc.MarkCheck = AppVersion.Diagnostics && _services.Settings.CaptureMarkCheck;
+            wgc.EarlyCopies = _services.Settings.CaptureEarlyCopies;
+            comparing = wgc.TendComparisons();
         }
         CollectReadbacks(source);
-        var busy = CopiesOnTheirWay;
+        var busy = CopiesOnTheirWay || comparing;
         var arrival = source.AcquireNextFrame(gate.Handle, busy ? 0 : LiveSettings.CaptureAcquireTimeoutMs);
         var arrivedAt = _clock.NowMs;
+        NoteAsked(arrivedAt);
         switch (arrival.Status)
         {
             case FrameWait.NewFrame:
             {
                 _anyFrameThisRun = true;
+                _sourceDelivered = true;
                 var frameMs = Math.Max(arrival.FrameMs, _lastFrameMs);
                 _lastFrameMs = frameMs;
                 _stats?.AddGameFrame(frameMs);
@@ -200,6 +212,7 @@ public sealed partial class LiveDetectionService
                 if (_lateFrames.OnFrame(frameMs, arrivedAt) is { } lateLine)
                     Log(lateLine);
                 UpdateLateNote(arrivedAt, LateFrameWindow.IsLate(arrivedAt - frameMs));
+                NotePacing(source);
                 if (Trace("cap", "frame") is { } frameLine)
                 {
                     frameLine.Num("fms", frameMs).Num("raw", arrival.FrameMs).Num("delay", arrivedAt - frameMs);
@@ -214,6 +227,12 @@ public sealed partial class LiveDetectionService
             case FrameWait.Unchanged:
                 UpdateLateNote(arrivedAt, false);
                 NoteNoFrameYet(arrivedAt);
+                if (SwitchDue())
+                {
+                    SwitchMethod();
+                    return 0;
+                }
+
                 if (busy)
                     WaitForPictureOrCopies(source);
                 return 0;
@@ -230,6 +249,11 @@ public sealed partial class LiveDetectionService
                     _services.Milestones.CaptureFailed(message);
                 }
                 NoteNoFrameYet(arrivedAt);
+                if (SwitchDue())
+                {
+                    SwitchMethod();
+                    return 0;
+                }
 
                 return LiveSettings.CaptureUnavailablePauseMs;
         }
@@ -237,18 +261,48 @@ public sealed partial class LiveDetectionService
 
     private IFrameSource EnsureSource()
     {
-        var method = _services.Settings.CaptureMethod;
-        var wanted = method == CaptureMethod.WindowCapture;
-        if (_source is not null && (_source is WgcFrameSource) == wanted)
+        var choice = CaptureChoice.Of(_services.Settings, CapturePacing.IsSupported);
+        if (choice != _choice)
+        {
+            _choice = choice;
+            _inUse = choice;
+        }
+
+        if (_source is not null && (_source is WgcFrameSource) == (_inUse.Method == CaptureMethod.WindowCapture))
             return _source;
         DropCopies();
         _source?.Dispose();
-        _source = wanted ? new WgcFrameSource { Log = Log } : new DuplicationFrameSource { Log = Log };
+        var wgc = _inUse.Method == CaptureMethod.WindowCapture;
+        _source = wgc ? new WgcFrameSource { Log = Log } : new DuplicationFrameSource { Log = Log };
+        _sourceDelivered = false;
+        _noPictureMs = 0;
+        _lastAskMs = double.NaN;
         _lastCaptureProblem = null;
         if (_stats is { } stats)
-            stats.CaptureMethodText = wanted ? "window (WGC)" : "desktop duplication";
-        Log("Live detection: capturing with " + _source.Name);
+            stats.CaptureMethodText = wgc ? "window (WGC)" : "desktop duplication";
+        if (wgc && _inUse.Reason == CaptureReason.Switched && _services.Settings.HideCaptureBorder)
+            CaptureBorder.RequestAccess(Log);
+        Log("Live detection: capturing with " + CaptureChoice.MethodName(_inUse.Method) + " (" + _inUse.Why + ")");
+        if (_running && Trace("cap", "method") is { } line)
+            Emit(line.Str("capture", AppSettingsToml.CaptureMethodText(_inUse.Method)).Str("captureWhy", _inUse.ReasonText));
         return _source;
+    }
+
+    private bool SwitchDue() => _inUse.MaySwitch && !_sourceDelivered && _noPictureMs >= LiveSettings.CaptureSwitchAfterMs;
+
+    private void NoteAsked(double now)
+    {
+        if (!double.IsNaN(_lastAskMs))
+            _noPictureMs += Math.Min(now - _lastAskMs, LiveSettings.CaptureAcquireTimeoutMs + LiveSettings.CaptureUnavailablePauseMs);
+        _lastAskMs = now;
+    }
+
+    private void SwitchMethod()
+    {
+        var failed = _inUse.Method;
+        _inUse = _inUse.Switched();
+        Log($"Live detection: {CaptureChoice.MethodName(failed)} gave no picture within {LiveSettings.CaptureSwitchAfterMs / 1000} s; switching to {CaptureChoice.MethodName(_inUse.Method)} until IRIS starts again, or the overlay option or capture_method_override changes");
+        EnsureSource();
     }
 
     private void NoteNoFrameYet(double now)
@@ -339,7 +393,18 @@ public sealed partial class LiveDetectionService
             Log("Live detection: CPU Usage " + AppSettingsToml.CpuUsageText(usage) + ": " + PipelineRates.Of(Rated(usage)).Describe());
     }
 
-    private void TraceRunStart(PixelRect bounds)
+    private void NotePacing(IFrameSource source)
+    {
+        var asked = source is WgcFrameSource wgc ? wgc.MinUpdateMs : double.NaN;
+        if (_pacingNoted && asked.Equals(_notedMinUpdateMs))
+            return;
+        _pacingNoted = true;
+        _notedMinUpdateMs = asked;
+        if (Trace("cap", "pacing") is { } line)
+            Emit(line.Num("minUpdateMs", asked));
+    }
+
+    private void TraceRunStart(PixelRect bounds, int colourSpace)
     {
         if (_trace is null)
             return;
@@ -350,15 +415,17 @@ public sealed partial class LiveDetectionService
                 .Str("wall", DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz", CultureInfo.InvariantCulture))
                 .Str("version", AppVersion.Text)
                 .Box("window", bounds)
-                .Str("capture", AppSettingsToml.CaptureMethodText(_services.Settings.CaptureMethod))
+                .Str("capture", AppSettingsToml.CaptureMethodText(_inUse.Method)).Str("captureWhy", _inUse.ReasonText)
                 .Str("trace", AppSettingsToml.TraceModeText(_trace.Mode))
                 .Num("lostAfterMs", _pipe.LostAfterMs).Num("maxLookAheadMs", _pipe.MaxLookAheadMs).Num("missCost", _pipe.MissCost)
+                .Str("hdr", DisplayHdr.Text(colourSpace)).Int("colourSpace", colourSpace)
                 .Text();
             _trace.Open(DateTime.Now, header);
         }
 
         if (Trace("cap", "run_start") is { } line)
-            Emit(RatesLine(line.Box("window", bounds), _services.Settings.CpuUsage).Str("capture", AppSettingsToml.CaptureMethodText(_services.Settings.CaptureMethod)).Str("trace", AppSettingsToml.TraceModeText(_trace.Mode)).Str("wall", DateTimeOffset.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture)));
+            Emit(RatesLine(line.Box("window", bounds), _services.Settings.CpuUsage).Str("capture", AppSettingsToml.CaptureMethodText(_inUse.Method)).Str("captureWhy", _inUse.ReasonText).Str("trace", AppSettingsToml.TraceModeText(_trace.Mode)).Str("wall", DateTimeOffset.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture))
+                .Str("hdr", DisplayHdr.Text(colourSpace)).Int("colourSpace", colourSpace));
     }
 
     private void ClearBlankNoteWithoutNames()

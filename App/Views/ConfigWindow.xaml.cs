@@ -48,7 +48,6 @@ public partial class ConfigWindow : Window, IImportHost
     private bool _visibleInCaptureStored;
     private bool _hideBorderStored;
 
-
     private bool _ready;
 
     private string? _copiedInvalidKey;

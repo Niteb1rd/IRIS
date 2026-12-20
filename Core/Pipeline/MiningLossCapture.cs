@@ -69,8 +69,15 @@ public sealed class MiningLossCapture : IDisposable
     {
         if (read.Box.IsEmpty || !(read.DigitHeight > 0))
             return null;
+        var area = read.Box;
+        if (!read.ReadArea.IsEmpty)
+        {
+            var span = read.ReadArea;
+            area = PixelRect.FromEdges(Math.Min(area.X, span.X), Math.Min(area.Y, span.Y), Math.Max(area.Right, span.Right), Math.Max(area.Bottom, span.Bottom));
+        }
+
         var m = _settings.LossCropMarginLines * read.DigitHeight;
-        var box = new PixelRect(read.Box.X - m, read.Box.Y - m, read.Box.Width + 2 * m, read.Box.Height + 2 * m);
+        var box = new PixelRect(area.X - m, area.Y - m, area.Width + 2 * m, area.Height + 2 * m);
         return LossGroup.Cut(region.Image, region.Region, box) is { } cut ? new Shot(cut.Image, cut.Window, frame.Sequence, frame.FrameMs, read) : null;
     }
 
@@ -84,7 +91,7 @@ public sealed class MiningLossCapture : IDisposable
     }
 
     public static bool Mismatch(string digits, IEnumerable<SignalRead> reads) =>
-        reads.Any(read => MiningBoxReader.Digits(read.Text).Length != digits.Length);
+        reads.Any(read => MiningBoxReader.NumberDigits(read.Text).Length != digits.Length);
 
     private void Finish(int value, MiningTable table)
     {

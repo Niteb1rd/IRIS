@@ -13,8 +13,13 @@ public static class IndexModel
         return Math.Min(raw, settings.FreshnessMaxMs);
     }
 
-    public static bool IsDrawable(MarkerRecord marker, double nowMs, PipelineSettings settings) =>
-        !marker.MovedUnseen && nowMs - marker.LastFoundMs <= settings.BracketKeepMs && ReadBackedOk(marker, nowMs, settings);
+    public static double BracketKeepMs(IndexSnapshot snapshot, PipelineSettings settings) => settings.BracketKeepAt(snapshot.NominalFrameIntervalMs);
+
+    public static bool WithinKeep(MarkerRecord marker, IndexSnapshot snapshot, double nowMs, PipelineSettings settings) =>
+        snapshot.TrackedFrameMs - marker.LastFoundMs <= BracketKeepMs(snapshot, settings) && nowMs - marker.LastFoundMs <= settings.BracketKeepMaxMs;
+
+    public static bool IsDrawable(MarkerRecord marker, IndexSnapshot snapshot, double nowMs, PipelineSettings settings) =>
+        !marker.MovedUnseen && WithinKeep(marker, snapshot, nowMs, settings) && ReadBackedOk(marker, nowMs, settings);
 
     public static bool ReadBackedOk(MarkerRecord marker, double nowMs, PipelineSettings settings) =>
         (!settings.ReadBacked || marker.Status != PlateStatus.Confirmed || nowMs - marker.AgreedMs <= settings.ReadBackedMs) && !marker.VoteHidden;
@@ -95,7 +100,7 @@ public static class IndexModel
             if (!IsListed(marker) || nowMs - marker.LastFoundMs > keepMs)
                 continue;
             listed.Add(marker);
-            if (!IsDrawable(marker, nowMs, pipe) || (withheld is not null && withheld.Contains(marker.Id)))
+            if (!IsDrawable(marker, snapshot, nowMs, pipe) || (withheld is not null && withheld.Contains(marker.Id)))
                 continue;
             var rel = marker.PlateRel!.Value;
             var (cx, top) = PositionAt(marker, snapshot, nowMs, pipe, live, leadMs);
@@ -147,10 +152,18 @@ public static class IndexModel
 
     public static BoxCorners MiningBoxAt(MiningState state, double nowMs)
     {
-        var settings = MiningSettings.Default;
         var smoothed = state.Corners.Centre;
-        if (!double.IsFinite(state.PlaceX) || !double.IsFinite(state.PlaceY) || !double.IsFinite(state.CornersMs))
+        if (!state.Placed)
             return state.Corners;
+        var (x, y) = MiningPlaceAt(state, nowMs);
+        var dx = x - smoothed.X;
+        var dy = y - smoothed.Y;
+        return !double.IsFinite(dx) || !double.IsFinite(dy) || (dx == 0.0 && dy == 0.0) ? state.Corners : state.Corners.Offset(dx, dy);
+    }
+
+    public static (double X, double Y) MiningPlaceAt(MiningState state, double nowMs)
+    {
+        var settings = MiningSettings.Default;
         var ahead = Math.Clamp(nowMs - state.CornersMs, 0.0, settings.LabelLeadMaxMs);
         var lx = state.VelocityX * ahead;
         var ly = state.VelocityY * ahead;
@@ -162,9 +175,7 @@ public static class IndexModel
             ly *= cap / length;
         }
 
-        var dx = state.PlaceX + lx - smoothed.X;
-        var dy = state.PlaceY + ly - smoothed.Y;
-        return !double.IsFinite(dx) || !double.IsFinite(dy) || (dx == 0.0 && dy == 0.0) ? state.Corners : state.Corners.Offset(dx, dy);
+        return (state.PlaceX + lx, state.PlaceY + ly);
     }
 
     private static OverlayModel NoteOnly(string? note, MiningLabelItem? mining, BoxCorners? miningBox, OverlayModel? previous)

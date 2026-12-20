@@ -13,7 +13,7 @@ using Vx = Vortice.DXGI;
 
 namespace Iris.App.Services;
 
-public sealed partial class DuplicationFrameSource : IFrameSource
+public sealed class DuplicationFrameSource : IFrameSource
 {
     private RegionReadback? _readback;
     private Vd.ID3D11Device? _device;

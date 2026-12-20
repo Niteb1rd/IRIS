@@ -43,12 +43,19 @@ internal sealed class BracketRenderer : IDisposable
     private PixelRect _shownBounds;
     private byte[] _pixels = Array.Empty<byte>();
     private readonly List<PixelRect> _parts = new();
+
+    public double LastWaitMs { get; private set; } = double.NaN;
+    public bool LastWaitLate { get; private set; }
+    public double LastPresentEndMs { get; private set; } = double.NaN;
+    public double LastPresentMs { get; private set; } = double.NaN;
     private string? _loopProblem;
     private readonly Action _firstBracketDrawn;
     private bool _bracketDrawn;
     private readonly Func<string>? _stampText;
     private StampWindow? _stamp;
     private volatile MiningLabelSprite? _labelSprite;
+
+    public MiningLabelSprite? LabelSprite => _labelSprite;
     private readonly MiningLabelWarp _labelWarp = new();
     private LayeredWindow? _labelWindow;
     private byte[] _labelPixels = Array.Empty<byte>();
@@ -184,6 +191,8 @@ internal sealed class BracketRenderer : IDisposable
                     {
                         _stamp?.Hide();
                         HideLabel();
+                        LastWaitMs = double.NaN;
+                        LastWaitLate = false;
                         _wake.WaitOne(LiveSettings.RenderIdleWaitMs);
                         continue;
                     }
@@ -196,13 +205,21 @@ internal sealed class BracketRenderer : IDisposable
                         _model = model;
                     var redraw = changed || (_retryUpdate && Environment.TickCount64 >= _retryNotBeforeTick);
                     if (redraw)
+                    {
+                        var presentStarted = Stopwatch.GetTimestamp();
                         Present(model);
+                        LastPresentMs = Stopwatch.GetElapsedTime(presentStarted).TotalMilliseconds;
+                        LastPresentEndMs = StopwatchClock.Shared.NowMs;
+                    }
                     PresentLabel(model, target.Bounds);
                     if (_stampText is not null)
                         (_stamp ??= new StampWindow(_warn, _visibleInCapture)).Show(target.Bounds, _stampText());
                     _stats?.AddFrame((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency, redraw);
 
+                    var waitStarted = Stopwatch.GetTimestamp();
                     clock.WaitNextFrame(target.GameWindow, period);
+                    LastWaitMs = Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds;
+                    LastWaitLate = clock.LastWaitLate;
                     if (clock.LastWaitLate)
                         _stats?.AddLateWait();
                     _stats?.SetClock(clock.Kind, 1000.0 / period);
@@ -216,6 +233,8 @@ internal sealed class BracketRenderer : IDisposable
                         _warn("The brackets render thread had a problem (" + text + "); it goes on");
                     }
 
+                    LastWaitMs = double.NaN;
+                    LastWaitLate = false;
                     _wake.WaitOne(50);
                 }
             }
@@ -250,6 +269,12 @@ internal sealed class BracketRenderer : IDisposable
         }
     }
 
+    private void ReleaseBuffers()
+    {
+        _pixels = Array.Empty<byte>();
+        _labelPixels = Array.Empty<byte>();
+    }
+
     private void Apply(Target target, Target? previous)
     {
         if (target.VisibleInCapture != _visibleInCapture)
@@ -270,12 +295,14 @@ internal sealed class BracketRenderer : IDisposable
         {
             HideWindow();
             HideLabel();
+            ReleaseBuffers();
             return;
         }
 
         if (previous is null || !previous.Active || previous.Bounds != target.Bounds || previous.GameWindow != target.GameWindow)
         {
             _bounds = target.Bounds;
+            ReleaseBuffers();
             if (previous is null || !previous.Active)
                 _model = target.Model ?? OverlayModel.Empty;
             _dirty = true;
@@ -435,7 +462,7 @@ internal sealed class BracketRenderer : IDisposable
         }
         var stride = window.Stride;
         var needed = stride * surfaceHeight;
-        if (_labelPixels.Length != needed)
+        if (_labelPixels.Length < needed)
             _labelPixels = new byte[needed];
         else
             Array.Clear(_labelPixels, 0, stride * height);
@@ -527,7 +554,7 @@ internal sealed class BracketRenderer : IDisposable
 
         var stride = window.Stride;
         var needed = stride * surfaceHeight;
-        if (_pixels.Length != needed)
+        if (_pixels.Length < needed)
             _pixels = new byte[needed];
         else
             Array.Clear(_pixels, 0, stride * height);

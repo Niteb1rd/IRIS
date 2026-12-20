@@ -27,6 +27,8 @@ public sealed class PipelineStats
     private readonly List<double> _miningSearchMs = new();
     private readonly List<double> _miningReadMs = new();
     private int _miningLocks;
+    private int _miningLowerLocks;
+    private int _miningNoNumber;
     private int _lossMining, _lossMiningUnsure, _lossOverCap;
     private readonly List<double> _scanReadMs = new();
     private readonly List<double> _scanChecksMs = new();
@@ -152,10 +154,20 @@ public sealed class PipelineStats
             _miningReadMs.Add(ms);
     }
 
-    public void AddMiningLock()
+    public void AddMiningLock(int rank)
     {
         lock (_gate)
+        {
             _miningLocks++;
+            if (rank > 1)
+                _miningLowerLocks++;
+        }
+    }
+
+    public void AddMiningFindWithoutNumber()
+    {
+        lock (_gate)
+            _miningNoNumber++;
     }
 
     public void AddLossGroup(bool unsure, bool written)
@@ -683,7 +695,7 @@ public sealed class PipelineStats
                 BandText(),
                 string.Create(inv, $"capture: {_captureMethodText}, delay average {Average(_captureDelayMs):0.0} ms, p95 {LiveStats.Percentile95(_captureDelayMs):0.0} ms, late frames {_lateFrames}, worst {_lateWorstMs:0} ms; region readback: {_readbackFull} pictures dropped with every copy batch busy, {_readbackFramesGivenUp} frames given up, {_readbackScansSkipped} scan regions skipped, {_readbackScansGivenUp} given up; "),
                 string.Create(inv, $"game frames ~{gameRate:0}/s, tracked ~{trackedRate:0}/s; "),
-                string.Create(inv, $"mining: {_miningSearchMs.Count} searches (average {Average(_miningSearchMs):0.00} ms, p95 {LiveStats.Percentile95(_miningSearchMs):0.00} ms), {_miningLocks} locks, {_miningReadMs.Count} tracking looks (average {Average(_miningReadMs):0.00} ms, p95 {LiveStats.Percentile95(_miningReadMs):0.00} ms); "),
+                string.Create(inv, $"mining: {_miningSearchMs.Count} searches (average {Average(_miningSearchMs):0.00} ms, p95 {LiveStats.Percentile95(_miningSearchMs):0.00} ms), {_miningLocks} locks ({_miningLowerLocks} on the 2nd or 3rd candidate), {_miningNoNumber} finds without a number, {_miningReadMs.Count} tracking looks (average {Average(_miningReadMs):0.00} ms, p95 {LiveStats.Percentile95(_miningReadMs):0.00} ms); "),
                 string.Create(inv, $"loss crops: mining {_lossMining} (unsure {_lossMiningUnsure}), {_lossOverCap} over the folder cap; "),
                 IndexText(index),
                 CpuText(seconds * 1000.0));
@@ -697,6 +709,8 @@ public sealed class PipelineStats
             _miningSearchMs.Clear();
             _miningReadMs.Clear();
             _miningLocks = 0;
+            _miningLowerLocks = 0;
+            _miningNoNumber = 0;
             _lossMining = _lossMiningUnsure = _lossOverCap = 0;
             _scanReadMs.Clear();
             _scanUnavailable = 0;

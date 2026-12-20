@@ -12,7 +12,7 @@ using Vx = Vortice.DXGI;
 
 namespace Iris.App.Services;
 
-internal sealed class CopyQueueReadback : IDisposable
+internal sealed partial class CopyQueueReadback : IDisposable
 {
     private const uint SharedResourceRead = 0x80000000;
     private const uint SharedResourceWrite = 1;
@@ -22,6 +22,7 @@ internal sealed class CopyQueueReadback : IDisposable
     private const int OpenedMax = 32;
     private const double StatsEveryMs = 60_000.0;
     private const int DisposeWaitMs = 500;
+    private const int LateBatches = 1;
 
     public static bool Abandoned { get; private set; }
 
@@ -57,6 +58,17 @@ internal sealed class CopyQueueReadback : IDisposable
         public double IssuedMs;
         public double SyncSeenMs;
         public bool Timed;
+        public long EarlyTicket;
+        public bool OrderSeen;
+        public bool BeforeMark;
+        public bool Idle;
+        public bool Fast;
+        public ulong MarkValue;
+        public long LateTicket;
+        public byte[] Kept = Array.Empty<byte>();
+        public bool KeptValid;
+        public bool Changed;
+        public bool EarlyBeforeMark;
     }
 
     private readonly Vd.ID3D11DeviceContext4 _context4;
@@ -70,12 +82,36 @@ internal sealed class CopyQueueReadback : IDisposable
     private readonly AutoResetEvent _event = new(false);
     private readonly Batch[] _patches;
     private readonly Batch[] _scans;
+    private Batch[] _earlies = Array.Empty<Batch>();
+    private Batch[] _lates = Array.Empty<Batch>();
+    private Vd12.ID3D12CommandQueue? _fastQueue;
+    private Vd12.ID3D12Fence? _fastDone;
+    private ulong _fastDoneValue;
+    private static bool s_fastBroken;
+    private static bool s_earlyLogged;
+    private double _lastCompareMs = double.NegativeInfinity;
     private readonly Dictionary<IntPtr, (Vd12.ID3D12Resource Resource, uint Width, uint Height)> _opened = new();
     private readonly List<Vd12.ID3D12Resource> _retired = new();
     private readonly Action<string>? _log;
     private readonly bool _logStats;
     private readonly List<double> _syncTimes = new();
     private readonly List<double> _copyTimes = new();
+    private readonly List<double> _earlyTimes = new();
+    private int _checked;
+    private int _differed;
+    private int _tests;
+    private int _testsDiffered;
+    private readonly List<double> _fastTimes = new();
+    private int _lateChecked;
+    private int _lateDiffered;
+    private int _lateTests;
+    private int _lateTestsDiffered;
+    private int _comparedSince;
+    private int _comparedDifferedSince;
+    private int _comparedTestsSince;
+    private double _comparedMarkMs = double.NaN;
+    private readonly List<Rect> _lastRegions = new();
+    private byte[] _lastPixels = Array.Empty<byte>();
     private double _statsStartMs = double.NaN;
     private ulong _syncValue;
     private ulong _doneValue;
@@ -148,6 +184,28 @@ internal sealed class CopyQueueReadback : IDisposable
 
     public string MethodText => "a Direct3D 12 copy queue";
 
+    public double LastMarkMs { get; private set; } = double.NaN;
+
+    public bool MarkCheck { get; set; }
+
+    public int LastEarlyDiffers { get; private set; } = -1;
+
+    public int LastEarlyTest { get; private set; } = -1;
+
+    public bool EarlyCopies { get; set; }
+
+    public static bool EarlyCopiesFailed { get; private set; }
+
+    public bool LastEarly { get; private set; }
+
+    public int LastCompared { get; private set; }
+
+    public int LastComparedDiffered { get; private set; }
+
+    public int LastComparedTests { get; private set; }
+
+    public double LastComparedMarkMs { get; private set; } = double.NaN;
+
     public WaitHandle CompletionHandle => _event;
 
     public bool CanTakeFrame => FreeBatch(_patches) is not null;
@@ -157,6 +215,7 @@ internal sealed class CopyQueueReadback : IDisposable
     public (ReadbackTicket Patches, ReadbackTicket Scan) Issue(Vd.ID3D11Texture2D texture, IDisposable owner, IReadOnlyList<Rect> patches, Rect? scan)
     {
         var source = new Source { Owner = owner, Texture = texture };
+        Batch? earlyBatch = null;
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -165,22 +224,39 @@ internal sealed class CopyQueueReadback : IDisposable
             var (resource, owned) = Open(texture, texture.Description);
             source.Owned = owned;
 
-            _context.CopySubresourceRegion(_touch, 0, 0, 0, 0, texture, 0, new Vortice.Mathematics.Box(0, 0, 0, 1, 1, 1));
-            var syncValue = ++_syncValue;
-            _context4.Signal(_sync11, syncValue);
-            _context.Flush();
-            _queue.Wait(_sync12, syncValue).CheckError();
-            _sync12.SetEventOnCompletion(syncValue, _event).CheckError();
+            if (EarlyCopies && !EarlyCopiesFailed && patches.Count > 0 && EarlyReady())
+            {
+                var lateBatch = LateDue();
+                if (!EarlyCopiesFailed)
+                    return IssueEarly(patchBatch, scanBatch, lateBatch, resource, texture, patches, scan, source);
+            }
+
+            earlyBatch = MarkCheck && patches.Count > 0 ? FreeEarly() : null;
+            if (earlyBatch is not null)
+            {
+                var idle = _done.CompletedValue >= _doneValue;
+                Fill(earlyBatch, resource, patches, source, 0, StopwatchClock.Shared.NowMs, false);
+                earlyBatch.Idle = idle;
+            }
+
+            var syncValue = Mark(texture);
+            if (earlyBatch is not null)
+                earlyBatch.SyncValue = syncValue;
 
             var now = StopwatchClock.Shared.NowMs;
-            var patchTicket = Fill(patchBatch, resource, patches, source, syncValue, now);
+            var patchTicket = Fill(patchBatch, resource, patches, source, syncValue, now, false);
+            patchBatch.EarlyTicket = earlyBatch?.Ticket ?? 0;
+            earlyBatch = null;
             var scanTicket = default(ReadbackTicket);
             if (scanBatch is not null)
-                scanTicket = Fill(scanBatch, resource, new[] { scan!.Value }, source, syncValue, now);
+                scanTicket = Fill(scanBatch, resource, new[] { scan!.Value }, source, syncValue, now, false);
             return (patchTicket, scanTicket);
         }
         catch
         {
+            if (earlyBatch is not null && earlyBatch.Ticket != 0)
+                earlyBatch.Abandoned = true;
+
             if (source.Refs == 0)
             {
                 TryDispose(source.Texture);
@@ -190,6 +266,17 @@ internal sealed class CopyQueueReadback : IDisposable
 
             throw;
         }
+    }
+
+    private ulong Mark(Vd.ID3D11Texture2D texture)
+    {
+        _context.CopySubresourceRegion(_touch, 0, 0, 0, 0, texture, 0, new Vortice.Mathematics.Box(0, 0, 0, 1, 1, 1));
+        var syncValue = ++_syncValue;
+        _context4.Signal(_sync11, syncValue);
+        _context.Flush();
+        _queue.Wait(_sync12, syncValue).CheckError();
+        _sync12.SetEventOnCompletion(syncValue, _event).CheckError();
+        return syncValue;
     }
 
     public ReadbackState Poll(ReadbackTicket ticket)
@@ -207,6 +294,11 @@ internal sealed class CopyQueueReadback : IDisposable
         Sweep();
         if (!IsComplete(batch))
             return ReadbackState.Pending;
+        LastMarkMs = batch.SyncSeenMs - batch.IssuedMs;
+        LastEarlyDiffers = -1;
+        LastEarlyTest = -1;
+        LastEarly = batch.Fast;
+        TakeCompared(Array.IndexOf(_patches, batch) >= 0);
         try
         {
             if (destinations.Count != batch.Regions.Count)
@@ -214,6 +306,10 @@ internal sealed class CopyQueueReadback : IDisposable
             var mapped = batch.Buffer!.Map<byte>(0, (int)batch.BufferBytes);
             try
             {
+                if (batch.EarlyTicket != 0)
+                    LastEarlyDiffers = CompareEarly(batch, mapped);
+                if (batch.LateTicket != 0)
+                    KeepForLate(batch, mapped);
                 for (var i = 0; i < batch.Regions.Count; i++)
                 {
                     var region = batch.Regions[i];
@@ -242,6 +338,112 @@ internal sealed class CopyQueueReadback : IDisposable
         }
     }
 
+    private int CompareEarly(Batch batch, ReadOnlySpan<byte> mapped)
+    {
+        Batch? early = null;
+        foreach (var candidate in _earlies)
+            if (candidate.Ticket == batch.EarlyTicket && !candidate.Abandoned)
+                early = candidate;
+        if (early?.Buffer is null || early.Regions.Count != batch.Regions.Count || !IsComplete(early))
+            return -1;
+        var differs = false;
+        ReadOnlySpan<byte> other = early.Buffer.Map<byte>(0, (int)early.BufferBytes);
+        try
+        {
+            for (var i = 0; i < batch.Regions.Count && !differs; i++)
+            {
+                var region = batch.Regions[i];
+                var pitch = batch.Pitches[i];
+                var rowBytes = region.Width * 4;
+                for (var y = 0; y < region.Height; y++)
+                {
+                    if (mapped.Slice((int)batch.Offsets[i] + y * pitch, rowBytes).SequenceEqual(other.Slice((int)early.Offsets[i] + y * pitch, rowBytes)))
+                        continue;
+                    differs = true;
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            early.Buffer.Unmap(0);
+        }
+
+        var test = ChangedSinceLast(batch, mapped) && early.Idle && early.OrderSeen && early.BeforeMark;
+        LastEarlyTest = test ? 1 : 0;
+        _checked++;
+        if (differs)
+            _differed++;
+        if (test)
+        {
+            _tests++;
+            if (differs)
+                _testsDiffered++;
+        }
+
+        return differs ? 1 : 0;
+    }
+
+    private bool ChangedSinceLast(Batch batch, ReadOnlySpan<byte> mapped)
+    {
+        var changed = false;
+        ReadOnlySpan<byte> kept = _lastPixels;
+        for (var i = 0; i < batch.Regions.Count && !changed; i++)
+        {
+            var region = batch.Regions[i];
+            var pitch = batch.Pitches[i];
+            var lastAt = 0;
+            for (var j = 0; j < _lastRegions.Count && !changed; j++)
+            {
+                var last = _lastRegions[j];
+                var left = Math.Max(region.X, last.X);
+                var top = Math.Max(region.Y, last.Y);
+                var right = Math.Min(region.X + region.Width, last.X + last.Width);
+                var bottom = Math.Min(region.Y + region.Height, last.Y + last.Height);
+                if (right > left && bottom > top)
+                {
+                    var bytes = (right - left) * 4;
+                    for (var y = top; y < bottom; y++)
+                    {
+                        var current = mapped.Slice((int)batch.Offsets[i] + (y - region.Y) * pitch + (left - region.X) * 4, bytes);
+                        var before = kept.Slice(lastAt + (y - last.Y) * last.Width * 4 + (left - last.X) * 4, bytes);
+                        if (!current.SequenceEqual(before))
+                        {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+
+                lastAt += last.Width * 4 * last.Height;
+            }
+        }
+
+        var total = 0;
+        for (var i = 0; i < batch.Regions.Count; i++)
+            total += batch.Regions[i].Width * 4 * batch.Regions[i].Height;
+        if (_lastPixels.Length < total)
+            _lastPixels = new byte[Align(total, BufferStep)];
+
+        Span<byte> keep = _lastPixels;
+        var at = 0;
+        for (var i = 0; i < batch.Regions.Count; i++)
+        {
+            var region = batch.Regions[i];
+            var pitch = batch.Pitches[i];
+            var rowBytes = region.Width * 4;
+            for (var y = 0; y < region.Height; y++)
+            {
+                mapped.Slice((int)batch.Offsets[i] + y * pitch, rowBytes).CopyTo(keep.Slice(at, rowBytes));
+                at += rowBytes;
+            }
+        }
+
+        _lastRegions.Clear();
+        _lastRegions.AddRange(batch.Regions);
+        return changed;
+    }
+
     public void Abandon(ReadbackTicket ticket)
     {
         if (!_disposed && !ticket.IsNone && Find(ticket) is { } batch)
@@ -253,26 +455,9 @@ internal sealed class CopyQueueReadback : IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        var idle = true;
-        try
-        {
-            var last = ++_doneValue;
-            _queue.Signal(_done, last).CheckError();
-            if (_done.CompletedValue < last)
-            {
-                var wait = new AutoResetEvent(false);
-                _done.SetEventOnCompletion(last, wait).CheckError();
-                idle = _done.CompletedValue >= last || wait.WaitOne(DisposeWaitMs);
-                if (idle)
-                    wait.Dispose();
-                else
-                    s_abandoned.Add(wait);
-            }
-        }
-        catch (Exception ex) when (ex is SharpGenException or COMException)
-        {
-            idle = true;
-        }
+        var idle = QueueIdle(_queue, _done, ++_doneValue);
+        if (_fastQueue is not null && _fastDone is not null)
+            idle &= QueueIdle(_fastQueue, _fastDone, ++_fastDoneValue);
 
         if (!idle)
         {
@@ -285,6 +470,10 @@ internal sealed class CopyQueueReadback : IDisposable
         foreach (var batch in _patches)
             DisposeBatch(batch);
         foreach (var batch in _scans)
+            DisposeBatch(batch);
+        foreach (var batch in _earlies)
+            DisposeBatch(batch);
+        foreach (var batch in _lates)
             DisposeBatch(batch);
         foreach (var (key, entry) in _opened)
         {
@@ -301,9 +490,33 @@ internal sealed class CopyQueueReadback : IDisposable
         TryDispose(_sync12);
         TryDispose(_done);
         TryDispose(_queue);
+        TryDispose(_fastDone);
+        TryDispose(_fastQueue);
         TryDispose(_device);
         TryDispose(_context4);
         _event.Dispose();
+    }
+
+    private static bool QueueIdle(Vd12.ID3D12CommandQueue queue, Vd12.ID3D12Fence fence, ulong last)
+    {
+        try
+        {
+            queue.Signal(fence, last).CheckError();
+            if (fence.CompletedValue >= last)
+                return true;
+            var wait = new AutoResetEvent(false);
+            fence.SetEventOnCompletion(last, wait).CheckError();
+            var idle = fence.CompletedValue >= last || wait.WaitOne(DisposeWaitMs);
+            if (idle)
+                wait.Dispose();
+            else
+                s_abandoned.Add(wait);
+            return idle;
+        }
+        catch (Exception ex) when (ex is SharpGenException or COMException)
+        {
+            return true;
+        }
     }
 
     private Batch[] NewBatches(int count, List<IDisposable> made)
@@ -373,7 +586,7 @@ internal sealed class CopyQueueReadback : IDisposable
         }
     }
 
-    private ReadbackTicket Fill(Batch batch, Vd12.ID3D12Resource resource, IReadOnlyList<Rect> regions, Source source, ulong syncValue, double nowMs)
+    private ReadbackTicket Fill(Batch batch, Vd12.ID3D12Resource resource, IReadOnlyList<Rect> regions, Source source, ulong syncValue, double nowMs, bool fast)
     {
         batch.Regions.Clear();
         batch.Offsets.Clear();
@@ -415,19 +628,30 @@ internal sealed class CopyQueueReadback : IDisposable
         }
 
         list.Close();
-        var doneValue = ++_doneValue;
+        var queue = fast ? _fastQueue! : _queue;
+        var fence = fast ? _fastDone! : _done;
+        var doneValue = fast ? ++_fastDoneValue : ++_doneValue;
         source.Refs++;
         batch.Source = source;
         batch.SyncValue = syncValue;
         batch.DoneValue = doneValue;
-        _queue.ExecuteCommandList(list);
-        _queue.Signal(_done, doneValue).CheckError();
-        _done.SetEventOnCompletion(doneValue, _event).CheckError();
+        batch.Fast = fast;
+        queue.ExecuteCommandList(list);
+        queue.Signal(fence, doneValue).CheckError();
+        fence.SetEventOnCompletion(doneValue, _event).CheckError();
 
         batch.Abandoned = false;
         batch.IssuedMs = nowMs;
         batch.SyncSeenMs = double.NaN;
         batch.Timed = false;
+        batch.OrderSeen = false;
+        batch.BeforeMark = false;
+        batch.Idle = false;
+        batch.MarkValue = 0;
+        batch.LateTicket = 0;
+        batch.KeptValid = false;
+        batch.Changed = false;
+        batch.EarlyBeforeMark = false;
         batch.Ticket = RegionReadback.NewTicket();
         return new ReadbackTicket(batch.Ticket);
     }
@@ -436,15 +660,18 @@ internal sealed class CopyQueueReadback : IDisposable
 
     private static int Align(int value, int alignment) => (value + alignment - 1) / alignment * alignment;
 
-    private bool IsComplete(Batch batch) => _done.CompletedValue >= batch.DoneValue;
+    private bool IsComplete(Batch batch) => (batch.Fast ? _fastDone!.CompletedValue : _done.CompletedValue) >= batch.DoneValue;
 
     private void Sweep()
     {
         var now = StopwatchClock.Shared.NowMs;
-        var synced = _sync12.CompletedValue;
+        var fastDone = _fastDone?.CompletedValue ?? 0;
         var done = _done.CompletedValue;
-        SweepRing(_patches, now, synced, done);
-        SweepRing(_scans, now, synced, done);
+        var synced = _sync12.CompletedValue;
+        SweepRing(_patches, now, synced, done, fastDone, false);
+        SweepRing(_scans, now, synced, done, fastDone, false);
+        SweepRing(_earlies, now, synced, done, fastDone, true);
+        SweepLates(now, synced, done);
         if (!_logStats)
             return;
         if (double.IsNaN(_statsStartMs))
@@ -453,22 +680,39 @@ internal sealed class CopyQueueReadback : IDisposable
             LogStats(now);
     }
 
-    private void SweepRing(Batch[] ring, double now, ulong synced, ulong done)
+    private void SweepRing(Batch[] ring, double now, ulong synced, ulong done, ulong fastDone, bool early)
     {
         foreach (var batch in ring)
         {
             if (batch.Ticket == 0)
                 continue;
-            if (double.IsNaN(batch.SyncSeenMs) && synced >= batch.SyncValue)
+            if (!batch.Fast && double.IsNaN(batch.SyncSeenMs) && synced >= batch.SyncValue)
                 batch.SyncSeenMs = now;
-            if (done < batch.DoneValue)
+            if ((batch.Fast ? fastDone : done) < batch.DoneValue)
                 continue;
+            if ((early || batch.Fast) && !batch.OrderSeen)
+            {
+                batch.OrderSeen = true;
+                batch.BeforeMark = synced < (batch.Fast ? batch.MarkValue : batch.SyncValue);
+            }
+
             if (_logStats && !batch.Timed)
             {
                 batch.Timed = true;
                 var syncMs = double.IsNaN(batch.SyncSeenMs) ? now - batch.IssuedMs : batch.SyncSeenMs - batch.IssuedMs;
-                _syncTimes.Add(syncMs);
-                _copyTimes.Add(now - batch.IssuedMs - syncMs);
+                if (early)
+                {
+                    _earlyTimes.Add(now - batch.IssuedMs);
+                }
+                else if (batch.Fast)
+                {
+                    _fastTimes.Add(now - batch.IssuedMs);
+                }
+                else
+                {
+                    _syncTimes.Add(syncMs);
+                    _copyTimes.Add(now - batch.IssuedMs - syncMs);
+                }
             }
 
             ReleaseSource(batch);
@@ -479,10 +723,32 @@ internal sealed class CopyQueueReadback : IDisposable
 
     private void LogStats(double now)
     {
-        if (_syncTimes.Count > 0)
-            _log?.Invoke($"Window capture copy queue: {_syncTimes.Count} batches in {(now - _statsStartMs) / 1000.0:0} s; D3D11 mark passed after avg {Average(_syncTimes):0.0} / p95 {P95(_syncTimes):0.0} ms; copies done after that avg {Average(_copyTimes):0.0} / p95 {P95(_copyTimes):0.0} ms");
+        if (_syncTimes.Count > 0 || _fastTimes.Count > 0)
+        {
+            var check = _checked > 0 && _earlyTimes.Count > 0
+                ? $"; mark check: {_checked} patch batches also copied before the mark, {_differed} differed; {_tests} of them were a test (copied at once and before the mark had passed, picture changed), {_testsDiffered} of those differed; the early copies were done after avg {Average(_earlyTimes):0.0} / p95 {P95(_earlyTimes):0.0} ms"
+                : string.Empty;
+            var early = _fastTimes.Count > 0
+                ? $"; early copies: {_fastTimes.Count} patch batches read from copies made before the mark, done after avg {Average(_fastTimes):0.0} / p95 {P95(_fastTimes):0.0} ms; {_lateChecked} compared with copies made after it, {_lateDiffered} differed; {_lateTests} of the comparisons were a test (the early copies done before the mark had passed, picture changed), {_lateTestsDiffered} of those differed"
+                : string.Empty;
+            var marked = _syncTimes.Count > 0
+                ? $"D3D11 mark passed after avg {Average(_syncTimes):0.0} / p95 {P95(_syncTimes):0.0} ms; copies done after that avg {Average(_copyTimes):0.0} / p95 {P95(_copyTimes):0.0} ms"
+                : "none waited for the D3D11 mark";
+            _log?.Invoke($"Window capture copy queue: {_syncTimes.Count} batches in {(now - _statsStartMs) / 1000.0:0} s; {marked}{check}{early}");
+        }
+
         _syncTimes.Clear();
         _copyTimes.Clear();
+        _earlyTimes.Clear();
+        _fastTimes.Clear();
+        _checked = 0;
+        _differed = 0;
+        _tests = 0;
+        _testsDiffered = 0;
+        _lateChecked = 0;
+        _lateDiffered = 0;
+        _lateTests = 0;
+        _lateTestsDiffered = 0;
         _statsStartMs = now;
     }
 
@@ -512,6 +778,26 @@ internal sealed class CopyQueueReadback : IDisposable
         return null;
     }
 
+    private Batch? FreeEarly()
+    {
+        if (_earlies.Length == 0)
+        {
+            var made = new List<IDisposable>();
+            try
+            {
+                _earlies = NewBatches(_patches.Length, made);
+            }
+            catch
+            {
+                for (var i = made.Count - 1; i >= 0; i--)
+                    TryDispose(made[i]);
+                throw;
+            }
+        }
+
+        return FreeBatch(_earlies);
+    }
+
     private Batch? Find(ReadbackTicket ticket)
     {
         foreach (var batch in _patches)
@@ -539,6 +825,22 @@ internal sealed class CopyQueueReadback : IDisposable
 
     private void Free(Batch batch)
     {
+        if (batch.EarlyTicket != 0)
+        {
+            foreach (var early in _earlies)
+                if (early.Ticket == batch.EarlyTicket)
+                    Free(early);
+            batch.EarlyTicket = 0;
+        }
+
+        if (batch.LateTicket != 0)
+        {
+            foreach (var late in _lates)
+                if (late.Ticket == batch.LateTicket && !late.KeptValid)
+                    late.Abandoned = true;
+            batch.LateTicket = 0;
+        }
+
         ReleaseSource(batch);
         batch.Ticket = 0;
         batch.Abandoned = false;

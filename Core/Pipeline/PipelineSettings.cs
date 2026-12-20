@@ -124,7 +124,9 @@ public sealed record PipelineSettings
 
     public double PredictionErrorSmoothing { get; init; } = 0.5;
 
-    public double BracketKeepMs { get; init; } = 500.0;
+    public double BracketKeepAfterLostMs { get; init; } = 50.0;
+
+    public double BracketKeepMaxMs { get; init; } = 500.0;
 
     public double RenderLookAheadMaxMs { get; init; } = 120.0;
 
@@ -135,10 +137,17 @@ public sealed record PipelineSettings
         return this with
         {
             VelocityWindowMs = Math.Max(VelocityWindowMinMs, VelocityWindowFrames * frameIntervalMs),
-            LostAfterMs = Math.Clamp(LostAfterFrames * frameIntervalMs, LostAfterMinMs, Math.Max(LostAfterMinMs, LostAfterMaxMs)),
+            LostAfterMs = LostAfterAt(frameIntervalMs),
             MaxLookAheadMs = Math.Clamp(LookAheadFrames * frameIntervalMs, Math.Min(LookAheadMinMs, MaxLookAheadMs), MaxLookAheadMs),
         };
     }
+
+    public double LostAfterAt(double frameIntervalMs) =>
+        frameIntervalMs > 0.0 && double.IsFinite(frameIntervalMs)
+            ? Math.Clamp(LostAfterFrames * frameIntervalMs, LostAfterMinMs, Math.Max(LostAfterMinMs, LostAfterMaxMs))
+            : LostAfterMs;
+
+    public double BracketKeepAt(double frameIntervalMs) => LostAfterAt(frameIntervalMs) + BracketKeepAfterLostMs;
 
     public double MaxLoopGapMs { get; init; } = 250.0;
 
@@ -374,14 +383,14 @@ public sealed record PipelineSettings
             return "The read-backed bracket needs ReadBackedMs above 0, ReadBackedDisagreeReads at least 1 and no negative check skip time.";
         if (FinderBirthsPerPass < 1 || !(BirthCropHoldMs >= 0))
             return "FinderBirthsPerPass must be at least 1 and BirthCropHoldMs at least 0.";
-        if (BracketKeepMs > LostDuplicateEndMs)
-            return "BracketKeepMs must not exceed LostDuplicateEndMs: two lost markers with one name would both draw a bracket.";
+        if (!(BracketKeepAfterLostMs >= 0) || Math.Max(LostAfterMs, LostAfterMaxMs) + BracketKeepAfterLostMs > BracketKeepMaxMs || BracketKeepMaxMs > LostDuplicateEndMs)
+            return "BracketKeepAfterLostMs must not be negative, the longest lost time plus it must not exceed BracketKeepMaxMs, and BracketKeepMaxMs must not exceed LostDuplicateEndMs: two lost markers with one name would both draw a bracket.";
         if (MaxTrackedMarkers < 1 || MaxPlateReadHistory < ConfirmReads || MaxPlateReadHistory < StopReads || ConfirmWindowReads < ConfirmReads || MaxPlateReadHistory < ConfirmWindowReads
             || (ConfirmWindowReads - 1) * 1000.0 / PlateHz < ConfirmSpanMs - 1e-6)
             return "MaxTrackedMarkers must be at least 1, and the read history must hold the reads of a decision.";
         if (!(VelocityWindowMs >= 0 && VelocityWindowFrames > 0 && VelocityWindowMinMs > 0 && LostAfterFrames > 0 && LostAfterMinMs >= 0 && LostAfterMaxMs >= LostAfterMinMs
               && LookAheadFrames > 0 && LookAheadMinMs >= 0 && PredictionErrorGain >= 0 && PredictionErrorSmoothing > 0 && PredictionErrorSmoothing <= 1
-              && BracketKeepMs > 0 && RenderLookAheadMaxMs >= 0))
+              && RenderLookAheadMaxMs >= 0))
             return "The adaptive tracking settings must be positive (the error smoothing at most 1) and the lost-time limits in order.";
         if (!(MovedUnseenMissedFrames >= 0 && MaxSpeedLinesPerMs > 0 && MissCost > 1 && LossGroupsPerFolder >= 0))
             return "MovedUnseenMissedFrames and LossGroupsPerFolder must not be negative, MaxSpeedLinesPerMs must be above 0 and MissCost above 1.";

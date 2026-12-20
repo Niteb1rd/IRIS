@@ -246,8 +246,13 @@ public sealed partial class MarkerIndex
         if (update.State is null)
             _requests.RemoveAll(r => r.Requester == PipelineGroup.Mining && !r.OneTime);
         if (Trace.Line(_traceNowMs, "idx", "mining") is { } t)
-            Trace!.Write(t.Str("grp", update.Group.ToString()).Num("fms", update.FrameMs).Bool("locked", update.State is not null)
-                .Str("label", update.State?.Label).Num("value", update.State?.Value ?? double.NaN, 0).Text());
+        {
+            t.Str("grp", update.Group.ToString()).Num("fms", update.FrameMs).Bool("locked", update.State is not null)
+                .Str("label", update.State?.Label).Num("value", update.State?.Value ?? double.NaN, 0);
+            if (update.State is { } state)
+                t.Num("turn", state.Corners.TurnDegrees, 2).Str("from", state.Placed ? "pose" : "lock").Numbers("corners", state.Corners.Coordinates());
+            Trace!.Write(t.Text());
+        }
     }
 
     private int Find(int id)

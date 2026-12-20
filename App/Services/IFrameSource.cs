@@ -31,6 +31,14 @@ public interface IFrameSource : IDisposable
     void Abandon(ReadbackTicket ticket);
 
     void Release();
+
+    ReadbackInfo LastRead => ReadbackInfo.None;
+}
+
+public readonly record struct ReadbackInfo(bool CopyQueue, double MarkMs, int EarlyDiffers = -1, int EarlyTest = -1, bool Early = false, int Compared = 0,
+    int ComparedDiffered = 0, int ComparedTests = 0, double ComparedMarkMs = double.NaN)
+{
+    public static ReadbackInfo None => new(false, double.NaN);
 }
 
 public readonly record struct CopyIssue(GrabStatus Status, string? Message, ReadbackTicket Patches, ReadbackTicket Scan, double IssueMs)

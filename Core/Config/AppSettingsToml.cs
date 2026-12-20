@@ -37,7 +37,7 @@ public static class AppSettingsToml
         "boundary_top", "boundary_bottom", "boundary_left", "boundary_right",
         "mining_boundary_top_px", "mining_boundary_bottom_px", "mining_boundary_width_px",
         "name_tracking_disabled", "name_brackets_disabled", "info_panel_disabled",
-        "cpu_usage", "developer_trace", "diagnostic_view", "tracking_loss_display_seconds", "capture_method", "overlay_visible_in_capture", "hide_capture_border", "capture_copy_queue", "check_for_updates",
+        "cpu_usage", "developer_trace", "diagnostic_view", "tracking_loss_display_seconds", "capture_method_override", "show_overlay_in_recordings", "hide_capture_border", "capture_copy_queue", "capture_every_frame", "capture_mark_check", "capture_early_copies", "check_for_updates",
         "settings_window_scale", "settings_dark_mode", "overlay_disabled", "hotkey_toggle_overlay",
         "hotkey_timed_overlay", "timed_overlay_seconds", "mining_disabled", "mining_label_zoom_percent", "panel_org_display", "panel_main_org_only", "import_mode",
         "hotkey_interactive_overlay", "dossier_width_percent", "date_format", "ui_accent_color", "sound_volume_percent", "ui_curve_percent",
@@ -46,7 +46,7 @@ public static class AppSettingsToml
     private static readonly string[] RetiredKeys =
     {
         "interactive_exit_key", "panel_enabled", "hotkey_toggle_panel", "interactive_overlay_drawing", OldTopGapKey, "nameplate_tracking_fps", "mining_pixel_reader",
-        OldTextSizeKey, OldPanelWidthKey, OldRightGapKey, OldVerticalGapKey,
+        OldTextSizeKey, OldPanelWidthKey, OldRightGapKey, OldVerticalGapKey, OldCaptureMethodKey, OldVisibleInCaptureKey,
     };
 
     private const string OldTextSizeKey = "panel_text_size";
@@ -55,6 +55,9 @@ public static class AppSettingsToml
     private const string OldVerticalGapKey = "panel_vertical_gap_percent";
 
     private const string OldTopGapKey = "panel_top_gap_percent";
+
+    private const string OldCaptureMethodKey = "capture_method";
+    private const string OldVisibleInCaptureKey = "overlay_visible_in_capture";
 
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
@@ -103,10 +106,13 @@ public static class AppSettingsToml
         sb.AppendLine($"mining_boundary_bottom_px = {mining.Bottom}");
         sb.AppendLine($"mining_boundary_width_px = {mining.Width}");
         sb.AppendLine($"tracking_loss_display_seconds = {SnapLossSeconds(settings.TrackingLossDisplaySeconds)}");
-        sb.AppendLine($"capture_method = {SocialConfigToml.Quote(CaptureMethodText(settings.CaptureMethod))}");
-        sb.AppendLine($"overlay_visible_in_capture = {Bool(settings.OverlayVisibleInCapture)}");
+        sb.AppendLine($"capture_method_override = {SocialConfigToml.Quote(CaptureOverrideText(settings.CaptureMethodOverride))}");
+        sb.AppendLine($"show_overlay_in_recordings = {Bool(settings.ShowOverlayInRecordings)}");
         sb.AppendLine($"hide_capture_border = {Bool(settings.HideCaptureBorder)}");
         sb.AppendLine($"capture_copy_queue = {Bool(settings.CaptureCopyQueue)}");
+        sb.AppendLine($"capture_every_frame = {Bool(settings.CaptureEveryFrame)}");
+        sb.AppendLine($"capture_mark_check = {Bool(settings.CaptureMarkCheck)}");
+        sb.AppendLine($"capture_early_copies = {Bool(settings.CaptureEarlyCopies)}");
         sb.AppendLine($"check_for_updates = {Bool(settings.CheckForUpdates)}");
         sb.AppendLine($"settings_window_scale = {WriteWindowScale(settings.SettingsWindowScale)}");
         sb.AppendLine($"settings_dark_mode = {SocialConfigToml.Quote(DarkModeText(settings.SettingsDarkMode))}");
@@ -126,6 +132,8 @@ public static class AppSettingsToml
     private static string Bool(bool value) => value ? "true" : "false";
 
     public static string CaptureMethodText(CaptureMethod method) => method == CaptureMethod.WindowCapture ? "wgc" : "desktop_duplication";
+
+    public static string CaptureOverrideText(CaptureMethod? method) => method is { } forced ? CaptureMethodText(forced) : "auto";
 
     public static readonly IReadOnlyList<ImportMode> ImportModes = new[] { ImportMode.Merge, ImportMode.MergeImportedWins, ImportMode.BackupExisting };
 
@@ -367,10 +375,15 @@ public static class AppSettingsToml
         var lossSeconds = SnapLossSeconds(ReadInt(root, "tracking_loss_display_seconds", defaults.TrackingLossDisplaySeconds,
             AppSettings.TrackingLossSecondsMin, AppSettings.TrackingLossSecondsMax, warnings));
 
-        var captureMethod = ReadCaptureMethod(root, defaults.CaptureMethod, warnings);
-        var visibleInCapture = ReadBool(root, "overlay_visible_in_capture", defaults.OverlayVisibleInCapture, warnings);
+        var captureOverride = ReadCaptureOverride(root, defaults.CaptureMethodOverride, warnings);
+        var showOverlay = root.ContainsKey("show_overlay_in_recordings") || !(root.ContainsKey(OldCaptureMethodKey) || root.ContainsKey(OldVisibleInCaptureKey))
+            ? ReadBool(root, "show_overlay_in_recordings", defaults.ShowOverlayInRecordings, warnings)
+            : OldOverlayShown(root);
         var hideBorder = ReadBool(root, "hide_capture_border", defaults.HideCaptureBorder, warnings);
         var copyQueue = ReadBool(root, "capture_copy_queue", defaults.CaptureCopyQueue, warnings);
+        var everyFrame = ReadBool(root, "capture_every_frame", defaults.CaptureEveryFrame, warnings);
+        var markCheck = ReadBool(root, "capture_mark_check", defaults.CaptureMarkCheck, warnings);
+        var earlyCopies = ReadBool(root, "capture_early_copies", defaults.CaptureEarlyCopies, warnings);
         var checkForUpdates = ReadBool(root, "check_for_updates", defaults.CheckForUpdates, warnings);
         var windowScale = ReadWindowScale(root, defaults.SettingsWindowScale, warnings);
         var darkMode = ReadDarkMode(root, defaults.SettingsDarkMode, warnings);
@@ -434,10 +447,13 @@ public static class AppSettingsToml
             DeveloperTrace = developerTrace,
             DiagnosticView = diagnosticView,
             TrackingLossDisplaySeconds = lossSeconds,
-            CaptureMethod = captureMethod,
-            OverlayVisibleInCapture = visibleInCapture,
+            CaptureMethodOverride = captureOverride,
+            ShowOverlayInRecordings = showOverlay,
             HideCaptureBorder = hideBorder,
             CaptureCopyQueue = copyQueue,
+            CaptureEveryFrame = everyFrame,
+            CaptureMarkCheck = markCheck,
+            CaptureEarlyCopies = earlyCopies,
             CheckForUpdates = checkForUpdates,
             SettingsWindowScale = windowScale,
             SettingsDarkMode = darkMode,
@@ -734,22 +750,31 @@ public static class AppSettingsToml
         return fallback;
     }
 
-    private static CaptureMethod ReadCaptureMethod(TomlTable root, CaptureMethod fallback, List<string> warnings)
+    private static CaptureMethod? ReadCaptureOverride(TomlTable root, CaptureMethod? fallback, List<string> warnings)
     {
-        const string Key = "capture_method";
+        const string Key = "capture_method_override";
         if (!root.TryGetValue(Key, out var raw))
             return fallback;
         if (raw is string text)
         {
             var value = text.Trim();
+            if (value.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                return null;
             if (value.Equals("desktop_duplication", StringComparison.OrdinalIgnoreCase))
                 return CaptureMethod.DesktopDuplication;
             if (value.Equals("wgc", StringComparison.OrdinalIgnoreCase))
                 return CaptureMethod.WindowCapture;
         }
 
-        warnings.Add($"{Key}: must be \"desktop_duplication\" or \"wgc\"; using \"{CaptureMethodText(fallback)}\".");
+        warnings.Add($"{Key}: must be \"auto\", \"desktop_duplication\" or \"wgc\"; using \"{CaptureOverrideText(fallback)}\".");
         return fallback;
+    }
+
+    private static bool OldOverlayShown(TomlTable root)
+    {
+        var windowCapture = root.TryGetValue(OldCaptureMethodKey, out var method) && method is string text && text.Trim().Equals("wgc", StringComparison.OrdinalIgnoreCase);
+        var visible = !root.TryGetValue(OldVisibleInCaptureKey, out var raw) || raw is not bool value || value;
+        return windowCapture && visible;
     }
 
     private static string ReadHotkey(TomlTable root, string key, string fallback, List<string> warnings)

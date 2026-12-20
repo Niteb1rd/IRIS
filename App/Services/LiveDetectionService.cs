@@ -57,6 +57,11 @@ public sealed partial class LiveDetectionService : IDisposable
     private bool _disposed;
 
     private IFrameSource? _source;
+    private CaptureChoice? _choice;
+    private CaptureChoice _inUse;
+    private bool _sourceDelivered;
+    private double _noPictureMs;
+    private double _lastAskMs = double.NaN;
     private readonly LateFrameMonitor _lateFrames = new(0);
     private readonly LateFrameWindow _lateNote = new();
     private readonly BlankPictureWatch _blankNote = new();
@@ -72,6 +77,8 @@ public sealed partial class LiveDetectionService : IDisposable
     private double _runStartMs;
     private bool _anyFrameThisRun;
     private CpuUsage _notedCpuUsage;
+    private double _notedMinUpdateMs = double.NaN;
+    private bool _pacingNoted;
 
     private OverlayModel _lastShown = OverlayModel.Empty;
     private double _lastIndexPublishMs;

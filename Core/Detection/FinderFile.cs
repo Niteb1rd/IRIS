@@ -20,6 +20,12 @@ public sealed class FinderFile
     public static readonly string[] EdgeHeads = { "r1l", "r1r", "r1c", "r2l", "r2r", "r2c", "r3l", "r3r", "r3c", "endl", "endr", "endl_dx", "endr_dx", "end_cap" };
 
     public static readonly string[] KnownChannels = { "B", "G", "R", "max", "maxmin" };
+
+    public static readonly string[] SignalHeads =
+    {
+        "heat_pin", "heat_em", "heat_ir", "heat_cs", "log_w", "log_h", "dx", "dy", "has_num", "n_start", "n_end", "n_cap", "theta", "end_dx", "end_dy",
+        "heat_end", "end_ox", "end_oy",
+    };
     public int Head(string name) => Array.IndexOf(Heads.Split(','), name);
     public double LineAt1440, WorkScale, InScale, InOffset, Tau, MergeDyLines, MergeOverlap, SgAspect;
     public double RowsRow0, RowsPitch, RowsHalf, RowsAbove, RowsBelow, RowsKernel, RowsInk, RowsShare;
@@ -86,8 +92,11 @@ public sealed class FinderFile
             if (r.BaseStream.Position != bytes.Length) throw new InvalidDataException("extra bytes after the finder's layers");
             if (f.Layers[^1].O != f.Heads.Split(',').Length) throw new InvalidDataException("the last layer does not match the heads");
             var hs = f.Heads.Split(',');
-            if (hs.Length < 5 || hs[0] != "heat" || hs[1] != "log_w" || hs[2] != "log_h" || hs[3] != "dx" || hs[4] != "dy"
-                || (f.Head("rows0") >= 0 && !(f.Head("rows1") == f.Head("rows0") + 1 && f.Head("rows2") == f.Head("rows0") + 2 && f.Head("rows3") == f.Head("rows0") + 3)))
+            if (!hs.SequenceEqual(SignalHeads)
+                && (hs.Length < 5 || hs[0] != "heat" || hs[1] != "log_w" || hs[2] != "log_h" || hs[3] != "dx" || hs[4] != "dy"
+                    || (f.Head("rows0") >= 0 && !(f.Head("rows1") == f.Head("rows0") + 1 && f.Head("rows2") == f.Head("rows0") + 2 && f.Head("rows3") == f.Head("rows0") + 3))))
+                throw new InvalidDataException("finder heads out of range");
+            if (ver == 3 && hs.SequenceEqual(SignalHeads))
                 throw new InvalidDataException("finder heads out of range");
             if (ver == 3)
             {

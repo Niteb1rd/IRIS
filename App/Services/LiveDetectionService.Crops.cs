@@ -65,16 +65,21 @@ public sealed partial class LiveDetectionService
         });
     }
 
-    private void KeepMiningCrop(Mat image, Rect region, int windowWidth, int windowHeight, SignalRead read)
+    private void KeepMiningCrop(Mat image, Rect region, int windowWidth, int windowHeight, SignalRead read, string reason)
     {
         if (Interlocked.Increment(ref _miningCropsKept) > _mining.KeptCropsPerRun)
             return;
+        WriteMiningCrop(Path.Combine(_services.Paths.LogsFolder, "mining"), image, region, windowWidth, windowHeight, read, reason);
+    }
+
+    private static void WriteMiningCrop(string folder, Mat image, Rect region, int windowWidth, int windowHeight, SignalRead read, string reason)
+    {
         var copy = image.Clone();
-        var folder = Path.Combine(_services.Paths.LogsFolder, "mining");
-        var text = read.Text.Length == 0 ? "none" : read.Text.Replace(",", string.Empty, StringComparison.Ordinal);
+        var digits = MiningBoxReader.NumberDigits(read.Text);
+        var text = digits.Length == 0 ? "none" : digits;
         var name = string.Create(
             CultureInfo.InvariantCulture,
-            $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{text}_{read.State}_x{region.X}y{region.Y}w{windowWidth}h{windowHeight}.png");
+            $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_{text}_{read.State}_{reason}_x{region.X}y{region.Y}w{windowWidth}h{windowHeight}.png");
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try

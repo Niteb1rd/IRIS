@@ -9,6 +9,8 @@ public sealed class SoundNotifier
     public const double ForgetMs = 10_000;
     public const double StaleMs = 500;
 
+    public const double SameSignalMs = 5_000;
+
     private readonly Dictionary<int, double> _seenMarkers = new();
     private readonly List<Candidate> _pending = new();
     private readonly Dictionary<string, double> _ruleSilentUntil = new(StringComparer.OrdinalIgnoreCase);
@@ -16,9 +18,10 @@ public sealed class SoundNotifier
     private double _firstPendingMs = double.NaN;
     private double _blockedUntilMs = double.NegativeInfinity;
     private double _lockMs = double.NaN;
+    private double _lockEndedMs = double.NegativeInfinity;
     private string? _lastLabel;
     private double _forgetCheckMs = double.NegativeInfinity;
-    private readonly HashSet<string> _oresThisLock = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _oresThisSignal = new(StringComparer.OrdinalIgnoreCase);
 
     public void Use(SoundConfig config, SocialConfig list, IReadOnlyDictionary<string, double> durationsMs) =>
         Volatile.Write(ref _rules, new Rules(config, list, durationsMs));
@@ -48,14 +51,16 @@ public sealed class SoundNotifier
     {
         if (double.IsNaN(lockMs))
         {
+            if (!double.IsNaN(_lockMs))
+                _lockEndedMs = nowMs;
             _lockMs = double.NaN;
-            _oresThisLock.Clear();
             return;
         }
         if (lockMs != _lockMs)
         {
+            if (double.IsNaN(_lockMs) && nowMs - _lockEndedMs > SameSignalMs)
+                _oresThisSignal.Clear();
             _lockMs = lockMs;
-            _oresThisLock.Clear();
             _lastLabel = null;
         }
         var rules = Volatile.Read(ref _rules);
@@ -64,7 +69,7 @@ public sealed class SoundNotifier
         _lastLabel = label;
         foreach (var rule in rules.MiningRulesIn(label))
         {
-            if (_oresThisLock.Add(rule.Key))
+            if (_oresThisSignal.Add(rule.Key))
                 Add(new Candidate(rule.Key, rule.Sound, rule.Priority, nowMs), nowMs);
         }
     }

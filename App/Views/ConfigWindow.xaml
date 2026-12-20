@@ -490,19 +490,7 @@
                         </StackPanel>
 
                         <TextBlock Text="Capture" FontWeight="SemiBold" Margin="0,16,0,4" />
-                        <TextBlock Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{DynamicResource Iris.Hint}"
-                                   Text="DD tracks with better fps. WGC allows showing the overlay in streams and recordings, and uses some VRAM." />
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="250" />
-                                <ColumnDefinition Width="258" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Capture Method" VerticalAlignment="Center" />
-                            <ComboBox x:Name="CaptureMethodCombo" Grid.Column="1" Margin="0,3" SelectionChanged="OnCaptureMethodChanged">
-                                <ComboBoxItem Content="DD (Desktop Duplication)" />
-                                <ComboBoxItem Content="WGC (Windows Graphics Capture)" />
-                            </ComboBox>
-                        </Grid>
+                        <TextBlock x:Name="CaptureHintText" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{DynamicResource Iris.Hint}" />
                         <CheckBox x:Name="OverlayVisibleInCaptureCheck" Content="Show overlay in screenshots and recordings" Margin="0,0,0,8"
                                   Checked="OnSettingChanged" Unchecked="OnSettingChanged" Click="OnVisibleInCaptureClick" ToolTipService.ShowOnDisabled="True" />
                         <CheckBox x:Name="HideCaptureBorderCheck" Content="Hide yellow capture border (Windows asks once)" Margin="0,0,0,8"

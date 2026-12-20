@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using Iris.App.Views;
 using Iris.Core;
+using Iris.Core.Mining;
 using Iris.Core.Pipeline;
 using Iris.Core.Overlay;
 using Iris.Core.Config;
@@ -135,7 +136,14 @@ public sealed partial class OverlayController : IDisposable
             return;
         var at = nowMs + refreshPeriodMs;
         t.Int("r", _modelNumber).Num("at", at).Num("period", refreshPeriodMs).Int("ver", snapshot.Version).Num("tracked", snapshot.TrackedFrameMs).Num("interval", snapshot.NominalFrameIntervalMs)
-            .Str("note", model.Note).Int("panel", model.Panel.Count).Array("brackets");
+            .Str("note", model.Note).Int("panel", model.Panel.Count);
+        if (_bracketRenderer is { } renderer)
+        {
+            t.Num("vb", renderer.LastWaitMs).Bool("late", renderer.LastWaitLate).Num("prevShown", renderer.LastPresentEndMs).Num("prevMs", renderer.LastPresentMs);
+            if (model.MiningBox is { } miningBox && renderer.LabelSprite is { } sprite && MiningLabelWarp.Place(miningBox, sprite, MiningSettings.Default, snap: false) is { } label)
+                t.Num("labelTurn", label.TurnDegrees, 2);
+        }
+        t.Num("keep", IndexModel.BracketKeepMs(snapshot, _pipeSettings), 1).Array("brackets");
         foreach (var item in model.Brackets)
         {
             t.Item().Int("mid", item.MarkerId).Box("b", item.Box);
@@ -150,7 +158,7 @@ public sealed partial class OverlayController : IDisposable
             if (marker.Status != PlateStatus.Confirmed)
                 continue;
             var (cx, top) = IndexModel.PositionAt(marker, snapshot, at, _pipeSettings, _liveSettings, refreshPeriodMs);
-            var state = !IndexModel.IsListed(marker) ? "notListed" : marker.MovedUnseen ? "movedUnseen" : !IndexModel.ReadBackedOk(marker, at, _pipeSettings) ? "unread" : !IndexModel.IsDrawable(marker, at, _pipeSettings) ? "stale"
+            var state = !IndexModel.IsListed(marker) ? "notListed" : marker.MovedUnseen ? "movedUnseen" : !IndexModel.ReadBackedOk(marker, at, _pipeSettings) ? "unread" : !IndexModel.IsDrawable(marker, snapshot, at, _pipeSettings) ? "stale"
                 : (withheld is not null && withheld.Contains(marker.Id)) ? "duplicateName" : "drawnOrOutside";
             t.Item().Int("mid", marker.Id).Str("name", marker.Name).Str("state", state).Num("age", at - marker.LastFoundMs, 1).Int("missed", marker.MissedFrames).Bool("held", !double.IsNaN(marker.MissKnownMs)).Num("lineMs", marker.LineMs)
                 .Num("shiftX", cx - marker.CentreX, 1).Num("shiftY", top - marker.Top, 1).Str("rsi", marker.Identity?.Rsi.ToString());

@@ -87,7 +87,7 @@ public sealed class LabelSizeHold(MiningSettings settings)
         if (_settle.Count > 0 && _settle.Count < settings.LabelSizeSettleLooks)
         {
             _settle.Add(height);
-            _held.Retarget(_settle.Average(), ms);
+            _held.Retarget(Median(_settle), ms);
             if (_settle.Count >= settings.LabelSizeSettleLooks)
                 _settle.Clear();
             return;
@@ -95,9 +95,7 @@ public sealed class LabelSizeHold(MiningSettings settings)
 
         if (_recent.Count < looks)
             return;
-        var sorted = _recent.OrderBy(v => v).ToArray();
-        var median = sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2.0;
-        if (Math.Abs(median / _held.Target - 1.0) < settings.LabelSizeHoldShare)
+        if (Math.Abs(Median(_recent) / _held.Target - 1.0) < settings.LabelSizeHoldShare)
         {
             _beyond = 0;
             return;
@@ -108,6 +106,12 @@ public sealed class LabelSizeHold(MiningSettings settings)
         _beyond = 0;
         _settle.Clear();
         _settle.AddRange(_recent);
-        _held.Retarget(_settle.Average(), ms);
+        _held.Retarget(Median(_settle), ms);
+    }
+
+    private static double Median(List<double> values)
+    {
+        var sorted = values.OrderBy(v => v).ToArray();
+        return sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2.0;
     }
 }

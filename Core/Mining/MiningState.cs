@@ -6,6 +6,8 @@ public sealed record MiningState(
     double LockedMs, BoxCorners Corners, PixelRect SignalBox, double DigitHeight, Bgr TextColour, Bgr BackColour, int? Value, string? Label,
     double CornersMs = double.NaN, double VelocityX = 0.0, double VelocityY = 0.0, double PlaceX = double.NaN, double PlaceY = double.NaN)
 {
+    public bool Placed => double.IsFinite(PlaceX) && double.IsFinite(PlaceY) && double.IsFinite(CornersMs);
+
     public static MiningState FromLock(SignalRead read, double frameMs, MiningTable table)
     {
         var label = read.Value is { } value ? table.Lookup(value) : null;
@@ -17,7 +19,7 @@ public sealed record MiningState(
 public sealed class MiningLabelState
 {
     private readonly MiningSettings _settings;
-    private double _lastSeenMs;
+    private double _lastNumberMs;
     private double _lastValueMs;
     private int? _pending;
     private int _pendingCount;
@@ -25,7 +27,7 @@ public sealed class MiningLabelState
     public MiningLabelState(MiningSettings settings, double lockedMs, int? value, string? label)
     {
         _settings = settings;
-        _lastSeenMs = lockedMs;
+        _lastNumberMs = lockedMs;
         _lastValueMs = lockedMs;
         Value = value;
         Label = label;
@@ -37,6 +39,11 @@ public sealed class MiningLabelState
 
     public bool Ended { get; private set; }
 
+    public double LastNumberMs => _lastNumberMs;
+
+    public static bool IsNumber(SignalRead read, MiningTable table) =>
+        read.State == SignalState.Signal && read.Value is { } value && table.MinSignal > 0 && value >= table.MinSignal;
+
     public bool Apply(SignalRead read, double frameMs, MiningTable table)
     {
         if (Ended)
@@ -45,7 +52,8 @@ public sealed class MiningLabelState
         switch (read.State)
         {
             case SignalState.Signal when read.Value is { } value:
-                _lastSeenMs = Math.Max(_lastSeenMs, frameMs);
+                if (IsNumber(read, table))
+                    _lastNumberMs = Math.Max(_lastNumberMs, frameMs);
                 if (value == Value)
                 {
                     _lastValueMs = Math.Max(_lastValueMs, frameMs);
@@ -72,21 +80,17 @@ public sealed class MiningLabelState
 
                 break;
 
-            case SignalState.Unreadable:
-                _lastSeenMs = Math.Max(_lastSeenMs, frameMs);
-                break;
-
-            default:
+            case SignalState.None:
                 _pending = null;
-                if (frameMs - _lastSeenMs >= _settings.HoldMs)
-                {
-                    Ended = true;
-                    Value = null;
-                    Label = null;
-                    return true;
-                }
-
                 break;
+        }
+
+        if (frameMs - _lastNumberMs >= _settings.HoldMs)
+        {
+            Ended = true;
+            Value = null;
+            Label = null;
+            return true;
         }
 
         if (Value is not null && frameMs - _lastValueMs >= _settings.HoldMs)

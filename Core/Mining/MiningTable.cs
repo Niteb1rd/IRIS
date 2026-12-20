@@ -35,6 +35,7 @@ public sealed class MiningTable
 
         _labels = labels.ToDictionary(p => p.Key, p => string.Join(" / ", p.Value));
         MaxSignal = _labels.Count > 0 ? _labels.Keys.Max() : 0;
+        MinSignal = _labels.Count > 0 ? _labels.Keys.Min() : 0;
     }
 
     public const string MultipleLabel = "Multiple";
@@ -42,6 +43,8 @@ public sealed class MiningTable
     public const string OreMultipleLabel = "Ore/Multiple";
 
     public int MaxSignal { get; }
+
+    public int MinSignal { get; }
 
     public static MiningTable Empty { get; } = new(Array.Empty<MiningResource>(), Array.Empty<string>(), null);
 

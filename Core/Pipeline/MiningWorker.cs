@@ -21,9 +21,10 @@ public sealed class MiningWorker : IDisposable
     private readonly LabelPlace _place;
     private readonly HudFov _fov;
     private readonly BoxInk _ink;
+    private readonly LabelFreeze _freeze;
     private Point2d? _inkCentre;
     private double _sentDigitHeight;
-    private double _lastReadMs = double.NegativeInfinity;
+    private MiningState? _published;
     private int _looks, _reads;
     private double _finderMs, _readMs;
     private double _stateLockedMs = double.NaN;
@@ -31,11 +32,14 @@ public sealed class MiningWorker : IDisposable
     private double _lastFrameMs = double.NegativeInfinity;
     private long _tick;
     private int _epoch = int.MinValue;
+    private readonly TrackingSchedule _schedule = new();
+    private readonly TrackingSchedule _readSchedule = new();
 
     public MiningWorker(
         MiningSettings settings, MiningSignalReader reader, MiningTableSource? tables, IUpdateSink sink, IMonotonicClock clock, PipelineStats? stats = null)
     {
         _settings = settings;
+        _crops = new MiningCropRule(settings);
         _reader = reader;
         _tables = tables;
         _sink = sink;
@@ -45,17 +49,22 @@ public sealed class MiningWorker : IDisposable
         _place = new LabelPlace(settings);
         _fov = new HudFov(settings);
         _ink = new BoxInk(settings);
+        _freeze = new LabelFreeze(settings);
     }
 
     public double GameFovDegrees { get; set; } = double.NaN;
+
+    public double TrackMaxHz { get; set; } = MiningSettings.Default.TrackNormalHz;
+
+    public double ReadHz { get; set; } = MiningSettings.Default.ReadNormalHz;
 
     public ITraceSink? Trace { get; set; }
 
     public Action<SignalRead, MiningState?>? Changed { get; set; }
 
-    public Action<Mat, Rect, int, int, SignalRead>? KeepCrop { get; set; }
+    public Action<Mat, Rect, int, int, SignalRead, string>? KeepCrop { get; set; }
 
-    private string? _keptText;
+    private readonly MiningCropRule _crops;
 
 
     public Action<LossGroup>? KeepLoss
@@ -150,6 +159,8 @@ public sealed class MiningWorker : IDisposable
         _lastFrameMs = frame.FrameMs;
         if (snapshot.Mining is not { } locked || locked.LockedMs != requestFor)
             return;
+        if (TrackMaxHz > 0.0 && !_schedule.Offer(frame.FrameMs, TrackMaxHz))
+            return;
 
         if (_state is null || _stateLockedMs != locked.LockedMs)
         {
@@ -157,18 +168,20 @@ public sealed class MiningWorker : IDisposable
             _state = new MiningLabelState(_settings, locked.LockedMs, locked.Value, locked.Label);
             _colours = new LabelColours(_settings, locked.TextColour, locked.BackColour);
             _stateLockedMs = locked.LockedMs;
-            _keptText = null;
+            _crops.Reset();
             _sentDigitHeight = locked.DigitHeight;
             _pose.Reset();
             _pose.Add(locked.Corners, locked.LockedMs);
             _place.Reset();
             _place.Add(locked.Corners.Centre, locked.LockedMs, frame.WindowHeight, _sentDigitHeight);
+            _freeze.Start(locked.LockedMs);
         }
 
         _fov.SetGameFov(GameFovDegrees, frame.FrameMs);
-        var readDue = frame.FrameMs - _lastReadMs >= _settings.ReadDueShare * 1000.0 / _settings.ReadHz;
+        _reader.GameFovDegrees = GameFovDegrees;
+        var readDue = ReadHz > 0.0 && _readSchedule.Due(frame.FrameMs, ReadHz);
         var started = Stopwatch.GetTimestamp();
-        var read = _reader.Track(region.Image, region.Region, frame.WindowHeight, readDue, Expected(locked, frame.FrameMs, frame.WindowHeight));
+        var read = _reader.Track(region.Image, region.Region, frame.WindowWidth, frame.WindowHeight, readDue, Expected(locked, frame.FrameMs, frame.WindowHeight));
         var ms = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
         var (finderMs, readMs) = _reader.LastMs;
         _stats?.AddMiningRead(ms);
@@ -177,15 +190,23 @@ public sealed class MiningWorker : IDisposable
             _finderMs += finderMs;
         if (read.Read)
         {
-            _lastReadMs = frame.FrameMs;
+            _readSchedule.Take(frame.FrameMs, ReadHz);
             _reads++;
             _readMs += readMs;
         }
 
-        if (KeepCrop is not null && read.Read && read.Text != _keptText)
+        string? kept = null;
+        if (KeepCrop is not null && _crops.Take(read, frame.FrameMs) is { } reason)
         {
-            _keptText = read.Text;
-            KeepCrop(region.Image, region.Region, frame.WindowWidth, frame.WindowHeight, read);
+            kept = reason;
+            try
+            {
+                KeepCrop(region.Image, region.Region, frame.WindowWidth, frame.WindowHeight, read, reason);
+            }
+            catch (Exception ex) when (ex is OpenCVException or ArgumentException or InvalidOperationException)
+            {
+                kept = "error";
+            }
         }
 
         var table = _tables?.Current(_clock.NowMs) ?? MiningTable.Embedded;
@@ -195,22 +216,40 @@ public sealed class MiningWorker : IDisposable
         var changed = _state.Apply(read, frame.FrameMs, table);
         var sure = !_state.Ended && read.State == SignalState.Signal;
         var recoloured = sure && _colours!.Add(read.TextColour, read.BackColour, _clock.NowMs);
+        var frozen = _freeze.Look(frame.FrameMs, read.Found, MiningLabelState.IsNumber(read, table), _state.LastNumberMs);
         var moved = false;
+        var stopped = false;
         _inkCentre = null;
-        if (read.Found && !_state.Ended)
+        if (read.Found && !frozen && !_state.Ended)
         {
             _before = _last;
             _last = (read.Corners, frame.FrameMs);
             moved = Follow(read, region, frame.FrameMs, frame.WindowHeight);
         }
+        else if (!_state.Ended && _published is { Placed: true } shown && (shown.VelocityX != 0.0 || shown.VelocityY != 0.0))
+        {
+            var (x, y) = IndexModel.MiningPlaceAt(shown, _clock.NowMs);
+            _place.Stop(new Point2d(x, y));
+            stopped = true;
+        }
 
         if (Trace.Line(_clock.NowMs, "mng", "read") is { } traced)
-            Trace!.Write(traced.Int("seq", frame.Sequence).Num("fms", frame.FrameMs).Num("ms", ms, 2).Num("fndMs", finderMs, 2).Num("rdMs", readMs, 2)
+        {
+            traced.Int("seq", frame.Sequence).Num("fms", frame.FrameMs).Num("ms", ms, 2).Num("fndMs", finderMs, 2).Num("rdMs", readMs, 2)
                 .Str("state", read.State.ToString()).Str("text", read.Text).Num("score", read.Score, 3).Num("margin", read.MinMargin, 2)
                 .Num("x", read.Found ? read.Corners.Centre.X : double.NaN, 1).Num("y", read.Found ? read.Corners.Centre.Y : double.NaN, 1)
-                .Num("dh", read.DigitHeight, 1).Num("rx", _inkCentre?.X ?? double.NaN, 1).Num("ry", _inkCentre?.Y ?? double.NaN, 1).Num("fov", _fov.Shown(frame.FrameMs), 2).Bool("read", read.Read).Bool("moved", moved).Str("label", _state.Label).Bool("ended", _state.Ended).Text());
-        if (changed || recoloured || moved)
-            Publish(snapshot, frame, locked, read, labelBefore, moved);
+                .Num("dh", read.DigitHeight, 1).Num("pw", read.Found ? read.Pin.Width : double.NaN, 1).Num("ph", read.Found ? read.Pin.Height : double.NaN, 1)
+                .Num("hn", read.HasNumber, 2).Str("end", read.End)
+                .Num("rx", _inkCentre?.X ?? double.NaN, 1).Num("ry", _inkCentre?.Y ?? double.NaN, 1).Num("fov", _fov.Shown(frame.FrameMs), 2).Bool("read", read.Read).Bool("moved", moved).Str("label", _state.Label).Bool("ended", _state.Ended)
+                .Str("stage", _place.Stage.ToString()).Bool("frozen", frozen).Bool("stopped", stopped);
+            if (read.Found)
+                traced.Numbers("corners", read.Corners.Coordinates());
+            if (kept is not null)
+                traced.Str("kept", kept);
+            Trace!.Write(traced.Text());
+        }
+        if (changed || recoloured || moved || stopped)
+            Publish(snapshot, frame, locked, read, labelBefore, moved, stopped);
     }
 
     private bool Follow(SignalRead read, FrameRegion region, double frameMs, int windowHeight)
@@ -232,7 +271,7 @@ public sealed class MiningWorker : IDisposable
         return true;
     }
 
-    private void Publish(IndexSnapshot snapshot, CapturedFrame frame, MiningState locked, SignalRead read, string? labelBefore, bool moved)
+    private void Publish(IndexSnapshot snapshot, CapturedFrame frame, MiningState locked, SignalRead read, string? labelBefore, bool moved, bool stopped)
     {
         var state = _state!;
         var next = state.Ended ? null : locked with { Value = state.Value, Label = state.Label, TextColour = _colours!.Text, BackColour = _colours.Back };
@@ -247,6 +286,10 @@ public sealed class MiningWorker : IDisposable
                 PlaceX = place.X, PlaceY = place.Y,
             };
         }
+        else if (next is not null && stopped && double.IsFinite(_place.Place.X))
+            next = next with { PlaceX = _place.Place.X, PlaceY = _place.Place.Y, VelocityX = 0.0, VelocityY = 0.0, CornersMs = frame.FrameMs };
+
+        _published = next;
         Send(new List<IndexUpdate> { new MiningUpdate(PipelineGroup.Mining, frame.FrameMs, snapshot.Epoch, next) }, _clock.NowMs);
         if (next is null || next.Label != labelBefore)
             Changed?.Invoke(read, next);
@@ -280,6 +323,7 @@ public sealed class MiningWorker : IDisposable
         _epoch = snapshot.Epoch;
         _requestLockedMs = null;
         _lastFrameMs = double.NegativeInfinity;
+        _schedule.Reset();
         ForgetLock();
     }
 
@@ -289,7 +333,8 @@ public sealed class MiningWorker : IDisposable
         _state = null;
         _stateLockedMs = double.NaN;
         _last = _before = null;
-        _lastReadMs = double.NegativeInfinity;
+        _readSchedule.Reset();
+        _published = null;
         _pose.Reset();
         _place.Reset();
         _ink.Reset();

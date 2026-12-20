@@ -172,7 +172,7 @@ internal sealed partial class VBlankClock
         waiter?.Stop();
     }
 
-    private static Vx.IDXGIOutput? FindOutput(IntPtr monitor)
+    internal static Vx.IDXGIOutput? FindOutput(IntPtr monitor)
     {
         try
         {

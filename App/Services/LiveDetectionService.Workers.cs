@@ -409,6 +409,12 @@ public sealed partial class LiveDetectionService
                         Trace = _trace, Mining = miningReader, MiningTables = _miningTables, MiningLocked = OnMiningLocked,
                         Finder = finder, BirthCrops = finder is null ? null : _birthCrops, FaultLog = _services.Log,
                     };
+                    if (AppVersion.Diagnostics)
+                    {
+                        worker.KeepLockCrop = KeepMiningCrop;
+                        worker.LockCropBoundary = DefaultMiningBoundary();
+                    }
+
                     if (!checkPathTried)
                     {
                         checkPathTried = true;
@@ -437,6 +443,7 @@ public sealed partial class LiveDetectionService
                 var now = _clock.NowMs;
                 var settings = _services.Settings;
                 worker.MiningEnabled = MiningEnabled;
+                worker.GameFovDegrees = _overlay.GameFovDegrees;
                 worker.NamesEnabled = !settings.NameTrackingDisabled;
                 worker.MiningBoundary = (settings.MiningBoundaryTopPx, settings.MiningBoundaryBottomPx, settings.MiningBoundaryWidthPx);
                 if (rate.TryTick(now, out _))
@@ -468,6 +475,12 @@ public sealed partial class LiveDetectionService
 
     private bool MiningEnabled => !_services.IsOverlayDisabled && !_services.Settings.MiningDisabled;
 
+    private static (int TopPx, int BottomPx, int WidthPx) DefaultMiningBoundary()
+    {
+        var defaults = AppSettings.Defaults;
+        return (defaults.MiningBoundaryTopPx, defaults.MiningBoundaryBottomPx, defaults.MiningBoundaryWidthPx);
+    }
+
     private void MiningLoop()
     {
         using var subscription = _index.Subscribe(IndexTrigger.NewFrame);
@@ -495,7 +508,9 @@ public sealed partial class LiveDetectionService
                     Trace = _trace, Changed = OnMiningChanged, KeepCrop = AppVersion.Diagnostics ? KeepMiningCrop : null,
                     KeepLoss = AppVersion.Diagnostics ? KeepLossGroup : null,
                 };
-                var wantedHz = MiningLockHz(_index.Current);
+                worker.TrackMaxHz = _mining.TrackMaxHz(_services.Settings.CpuUsage);
+                worker.ReadHz = _mining.ReadMaxHz(_services.Settings.CpuUsage);
+                var wantedHz = Math.Min(MiningLockHz(_index.Current), Math.Max(_mining.LockHz, worker.TrackMaxHz));
                 if (Math.Abs(wantedHz - rateHz) >= _mining.LockRateStepHz)
                 {
                     rateHz = wantedHz;
@@ -538,9 +553,9 @@ public sealed partial class LiveDetectionService
         try
         {
             finder = ShippedModels.LoadMiningFinder();
-            reader = new MiningBoxReader(ShippedModels.LoadMiningReader());
+            reader = ShippedModels.LoadMiningReader();
             DiagnosticLog?.Write(_services.Clock.UtcNow,
-                $"Mining: finder {ShippedModels.MiningFinderName} and box reader {ShippedModels.MiningReaderName} loaded on the {thread} thread (reader {reader.Arithmetic})");
+                $"Mining: finder {ShippedModels.MiningFinderName} and reader {ShippedModels.MiningReaderName} loaded on the {thread} thread (reader {reader.Arithmetic})");
         }
         catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException or FormatException or System.Text.Json.JsonException)
         {

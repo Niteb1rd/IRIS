@@ -123,7 +123,7 @@ public sealed partial class LiveDetectionService
                 issue.Patches, firstIsScan ? issue.Scan : default);
             queued = true;
             if (requests.Count == 0 && _framesInFlight.Count == 0)
-                Publish(inFlight, 0.0);
+                Publish(inFlight, 0.0, ReadbackInfo.None);
             else
                 _framesInFlight.Enqueue(inFlight);
         }
@@ -151,11 +151,16 @@ public sealed partial class LiveDetectionService
             string? problem = null;
             var started = Stopwatch.GetTimestamp();
             var state = ReadbackState.Done;
+            var read = ReadbackInfo.None;
             if (!next.Patches.IsNone)
             {
                 state = source.Poll(next.Patches);
                 if (state == ReadbackState.Done)
+                {
                     state = source.ReadInto(next.Patches, next.PatchBuffers, false, out problem);
+                    if (state == ReadbackState.Done)
+                        read = source.LastRead;
+                }
             }
 
             if (state == ReadbackState.Pending && now - next.ArrivedAt <= LiveSettings.ReadbackFrameGiveUpMs)
@@ -183,7 +188,7 @@ public sealed partial class LiveDetectionService
                 continue;
             }
 
-            Publish(next, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            Publish(next, Stopwatch.GetElapsedTime(started).TotalMilliseconds, read);
         }
 
         for (var i = 0; i < _scansInFlight.Count;)
@@ -227,7 +232,7 @@ public sealed partial class LiveDetectionService
         }
     }
 
-    private void Publish(FrameInFlight inFlight, double readMs)
+    private void Publish(FrameInFlight inFlight, double readMs, ReadbackInfo read)
     {
         var frame = inFlight.Frame;
         var publishedAt = _clock.NowMs;
@@ -235,7 +240,7 @@ public sealed partial class LiveDetectionService
             frame.TryRetain();
         frame.MarkPublished(publishedAt);
         var sequence = _frames.Publish(frame);
-        TracePublish(sequence, inFlight, publishedAt, readMs);
+        TracePublish(sequence, inFlight, publishedAt, readMs, read);
         _intervals.Add(inFlight.FrameMs);
         _queue.Submit(new IndexUpdate[] { new NewFrameUpdate(PipelineGroup.Capture, inFlight.FrameMs, inFlight.Epoch, inFlight.ArrivedAt, _intervals.MedianMs, inFlight.RequestIds) });
         if (!inFlight.Scan.IsNone)
@@ -304,13 +309,21 @@ public sealed partial class LiveDetectionService
         _services.Milestones.CaptureFailed(problem);
     }
 
-    private void TracePublish(long sequence, FrameInFlight inFlight, double publishedAt, double readMs)
+    private void TracePublish(long sequence, FrameInFlight inFlight, double publishedAt, double readMs, ReadbackInfo read)
     {
         if (Trace("cap", "publish") is not { } line)
             return;
         line.Int("seq", sequence).Num("fms", inFlight.FrameMs).Num("arrive", inFlight.ArrivedAt).Num("copyMs", publishedAt - inFlight.ArrivedAt)
-            .Num("issueMs", inFlight.IssueMs).Num("waitMs", Math.Max(0.0, publishedAt - inFlight.IssuedAt - inFlight.IssueMs - readMs)).Num("readMs", readMs)
-            .Int("inFlight", _framesInFlight.Count).Bool("scanDeferred", !inFlight.Scan.IsNone).Array("regions");
+            .Num("issueMs", inFlight.IssueMs).Num("waitMs", Math.Max(0.0, publishedAt - inFlight.IssuedAt - inFlight.IssueMs - readMs)).Num("readMs", readMs);
+        if (!inFlight.Patches.IsNone)
+            line.Bool("queue", read.CopyQueue).Num("markMs", read.MarkMs);
+        if (read.EarlyDiffers >= 0)
+            line.Bool("earlyDiffers", read.EarlyDiffers > 0).Bool("earlyTest", read.EarlyTest > 0);
+        if (read.Early)
+            line.Bool("early", true);
+        if (read.Compared > 0)
+            line.Int("compared", read.Compared).Int("comparedDiffer", read.ComparedDiffered).Int("comparedTests", read.ComparedTests).Num("comparedMarkMs", read.ComparedMarkMs);
+        line.Int("inFlight", _framesInFlight.Count).Bool("scanDeferred", !inFlight.Scan.IsNone).Array("regions");
         foreach (var (request, window) in inFlight.Requests)
             line.Item().Str("kind", request.Kind.ToString()).Str("by", request.Requester.ToString()).Int("mid", request.MarkerId).Int("tag", request.Tag)
                 .Box("win", new PixelRect(window.X, window.Y, window.Width, window.Height)).Num("madeFrom", request.MadeFromFrameMs).Num("exp", request.ExpiresAtMs);

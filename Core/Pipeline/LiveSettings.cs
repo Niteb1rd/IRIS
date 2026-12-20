@@ -84,6 +84,8 @@ public sealed record LiveSettings
 
     public const long FirstFrameTimeoutMs = 5000;
 
+    public const long CaptureSwitchAfterMs = 7000;
+
     public const int FramePoolSize = 11;
 
     public const int ReadbackFrames = 3;
@@ -94,11 +96,15 @@ public sealed record LiveSettings
 
     public const double ReadbackFrameGiveUpMs = 250.0;
 
+    public const double ReadbackEarlyCompareMs = 100.0;
+
     public const int CaptureAcquireTimeoutMs = 50;
 
     public const long CaptureRetryAfterFailureMs = 2000;
 
     public const long CaptureNoFrameRestartMs = 3000;
+
+    public const double CaptureMinUpdateMs = 1.0;
 
     public const int CaptureGpuPriority = 0;
 

@@ -229,7 +229,7 @@ public sealed partial class ScanWorker : IDisposable
         try
         {
             if (mining is not null)
-                SearchMining(snapshot, mining, frame, updates);
+                SearchMining(snapshot, mining, copied!, frame, updates);
 
             busyFromMs = _clock.NowMs;
             var shrunk = scan is not null && ScanShrunk(snapshot, frameMs);

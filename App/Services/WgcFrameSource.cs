@@ -32,6 +32,7 @@ public sealed partial class WgcFrameSource : IFrameSource
     private CopyQueueReadback? _copyQueue;
     private bool _copyQueueOn;
     private bool _copyQueueWanted;
+    private bool _everyFrameWanted;
     private readonly AutoResetEvent _arrived = new(false);
     private Vd.ID3D11Device? _device;
     private Vd.ID3D11DeviceContext? _context;
@@ -58,6 +59,14 @@ public sealed partial class WgcFrameSource : IFrameSource
 
     public bool UseCopyQueue { get; set; }
 
+    public bool EveryFrame { get; set; }
+
+    public bool MarkCheck { get; set; }
+
+    public bool EarlyCopies { get; set; }
+
+    public double MinUpdateMs { get; private set; } = double.NaN;
+
     public Action<string>? Log { get; set; }
 
     public WaitHandle? ArrivalHandle => _arrived;
@@ -78,7 +87,8 @@ public sealed partial class WgcFrameSource : IFrameSource
         ReleaseHeldFrame();
         if (hwnd == IntPtr.Zero)
             return Unavailable("there is no game window");
-        if (_pool is not null && (_hwnd != hwnd || _itemClosed || _borderless != CaptureBorder.WantsBorderless(HideBorder) || _copyQueueWanted != UseCopyQueue))
+        if (_pool is not null && (_hwnd != hwnd || _itemClosed || _borderless != CaptureBorder.WantsBorderless(HideBorder) || _copyQueueWanted != UseCopyQueue
+            || _everyFrameWanted != EveryFrame))
         {
             Release();
             _retryAtTick = 0;
@@ -185,6 +195,8 @@ public sealed partial class WgcFrameSource : IFrameSource
                 _heldTexture = null;
                 try
                 {
+                    copyQueue.MarkCheck = MarkCheck;
+                    copyQueue.EarlyCopies = EarlyCopies;
                     tickets = copyQueue.Issue(texture, frame, patches, scan);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -222,6 +234,10 @@ public sealed partial class WgcFrameSource : IFrameSource
 
     public ReadbackState Poll(ReadbackTicket ticket) => _copyQueue?.Poll(ticket) ?? _readback?.Poll(ticket) ?? ReadbackState.Lost;
 
+    public bool TendComparisons() => _copyQueue?.TendComparisons() ?? false;
+
+    public ReadbackInfo LastRead { get; private set; } = ReadbackInfo.None;
+
     public ReadbackState ReadInto(ReadbackTicket ticket, IReadOnlyList<Mat> destinations, bool raw, out string? problem)
     {
         problem = null;
@@ -230,6 +246,11 @@ public sealed partial class WgcFrameSource : IFrameSource
             var state = _copyQueue?.Read(ticket, destinations, raw) ?? _readback?.Read(ticket, destinations, raw) ?? ReadbackState.Lost;
             if (state == ReadbackState.Lost)
                 problem = "the copy of a capture region is gone";
+            else if (state == ReadbackState.Done)
+                LastRead = _copyQueue is { } queue
+                    ? new ReadbackInfo(true, queue.LastMarkMs, queue.LastEarlyDiffers, queue.LastEarlyTest, queue.LastEarly, queue.LastCompared, queue.LastComparedDiffered,
+                        queue.LastComparedTests, queue.LastComparedMarkMs)
+                    : new ReadbackInfo(false, double.NaN);
             return state;
         }
         catch (Exception ex) when (ex is SharpGenException or COMException)

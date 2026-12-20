@@ -46,8 +46,7 @@ public partial class ConfigWindow
         DeveloperTraceCombo.SelectedIndex = (int)settings.DeveloperTrace;
         DiagnosticViewCheck.Visibility = DeveloperTraceRow.Visibility;
         DiagnosticViewCheck.IsChecked = settings.DiagnosticView;
-        CaptureMethodCombo.SelectedIndex = settings.CaptureMethod == CaptureMethod.WindowCapture ? 1 : 0;
-        _visibleInCaptureStored = settings.OverlayVisibleInCapture;
+        _visibleInCaptureStored = settings.ShowOverlayInRecordings;
         _hideBorderStored = settings.HideCaptureBorder;
         ShowCaptureControls();
         CheckForUpdatesCheck.IsChecked = settings.CheckForUpdates;
@@ -76,8 +75,7 @@ public partial class ConfigWindow
             : _services.Settings.ImportMode,
         DeveloperTrace = SelectedTraceMode(),
         DiagnosticView = DiagnosticViewCheck.IsChecked == true,
-        CaptureMethod = SelectedCaptureMethod(),
-        OverlayVisibleInCapture = OverlayVisibleInCaptureCheck.IsEnabled ? OverlayVisibleInCaptureCheck.IsChecked == true : _visibleInCaptureStored,
+        ShowOverlayInRecordings = OverlayVisibleInCaptureCheck.IsEnabled ? OverlayVisibleInCaptureCheck.IsChecked == true : _visibleInCaptureStored,
         HideCaptureBorder = HideCaptureBorderCheck.IsEnabled ? HideCaptureBorderCheck.IsChecked == true : _hideBorderStored,
         CheckForUpdates = CheckForUpdatesCheck.IsChecked == true,
         SettingsWindowScale = WindowScaleCombo.SelectedIndex >= 0
@@ -172,34 +170,36 @@ public partial class ConfigWindow
         return new Rect(toDip.Transform(new Point(pixels.Left, pixels.Top)), toDip.Transform(new Point(pixels.Right, pixels.Bottom)));
     }
 
-    private CaptureMethod SelectedCaptureMethod() => CaptureMethodCombo.SelectedIndex == 1 ? CaptureMethod.WindowCapture : CaptureMethod.DesktopDuplication;
-
     internal const string DuplicationOverlayTip = "Desktop Duplication captures the screen, so the overlay is always hidden from capture software (IRIS would read its own overlay otherwise).";
     internal const string DuplicationBorderTip = "Desktop Duplication draws no capture border.";
     internal const string BorderTip = "Windows 11 only. Asks Windows to drop the yellow border it draws around captured windows; Windows asks you once to allow it.";
 
     private void ShowCaptureControls()
     {
-        var wgc = SelectedCaptureMethod() == CaptureMethod.WindowCapture;
-        OverlayVisibleInCaptureCheck.IsEnabled = wgc;
-        OverlayVisibleInCaptureCheck.IsChecked = wgc && _visibleInCaptureStored;
-        OverlayVisibleInCaptureCheck.ToolTip = wgc ? null : DuplicationOverlayTip;
+        var duplication = _services.Settings.CaptureMethodOverride == CaptureMethod.DesktopDuplication;
+        OverlayVisibleInCaptureCheck.IsEnabled = !duplication;
+        OverlayVisibleInCaptureCheck.IsChecked = !duplication && _visibleInCaptureStored;
+        OverlayVisibleInCaptureCheck.ToolTip = duplication ? DuplicationOverlayTip : null;
+        ShowCaptureChoice();
+    }
+
+    private void ShowCaptureChoice()
+    {
+        var shown = _services.Settings with { ShowOverlayInRecordings = OverlayVisibleInCaptureCheck.IsChecked == true };
+        var choice = CaptureChoice.Of(shown, CapturePacing.IsSupported);
+        CaptureHintText.Text = choice.Reason switch
+        {
+            CaptureReason.Override => "IRIS captures with " + CaptureChoice.MethodName(choice.Method) + ", set by capture_method_override in settings.txt.",
+            CaptureReason.EveryFrame when shown.CaptureEveryFrame => "IRIS captures with Windows Graphics Capture, which gets every frame of the game on this Windows.",
+            CaptureReason.EveryFrame => "IRIS captures with Windows Graphics Capture; capture_every_frame is off in settings.txt, so Windows paces it at about 50 frames a second.",
+            CaptureReason.OverlayInRecordings => "IRIS captures with Windows Graphics Capture for the overlay in recordings; this Windows limits it to about 50 frames a second.",
+            _ => "IRIS captures with Desktop Duplication. Showing the overlay in recordings needs Windows Graphics Capture, which this Windows limits to about 50 frames a second.",
+        };
+        var wgc = choice.Method == CaptureMethod.WindowCapture;
         var border = wgc && CaptureBorder.IsSupported;
         HideCaptureBorderCheck.IsEnabled = border;
         HideCaptureBorderCheck.IsChecked = border && _hideBorderStored;
         HideCaptureBorderCheck.ToolTip = wgc ? BorderTip : DuplicationBorderTip;
-    }
-
-    private void OnCaptureMethodChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (OverlayVisibleInCaptureCheck is null || HideCaptureBorderCheck is null)
-            return;
-        if (OverlayVisibleInCaptureCheck.IsEnabled)
-            _visibleInCaptureStored = OverlayVisibleInCaptureCheck.IsChecked == true;
-        if (HideCaptureBorderCheck.IsEnabled)
-            _hideBorderStored = HideCaptureBorderCheck.IsChecked == true;
-        ShowCaptureControls();
-        OnSettingChanged(sender, e);
     }
 
     private bool ValidateHostedUrl()
@@ -306,6 +306,9 @@ public partial class ConfigWindow
 
     private void OnVisibleInCaptureClick(object sender, RoutedEventArgs e)
     {
+        if (HideCaptureBorderCheck.IsEnabled)
+            _hideBorderStored = HideCaptureBorderCheck.IsChecked == true;
+        ShowCaptureChoice();
         if (OverlayVisibleInCaptureCheck.IsChecked != true)
             return;
         PromptDialog.Tell(RecordingTip, owner: this, userJustActed: true, okText: "Close");

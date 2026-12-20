@@ -120,17 +120,23 @@ public sealed record AppSettings
 
     public int TrackingLossDisplaySeconds { get; init; }
 
-    public CaptureMethod CaptureMethod { get; init; }
+    public CaptureMethod? CaptureMethodOverride { get; init; }
 
-    public bool OverlayVisibleInCapture { get; init; }
+    public bool ShowOverlayInRecordings { get; init; }
 
-    public bool OverlayShownInCapture => OverlayVisibleInCapture && CaptureMethod == CaptureMethod.WindowCapture;
+    public bool OverlayShownInCapture => ShowOverlayInRecordings && CaptureMethodOverride != CaptureMethod.DesktopDuplication;
 
     public bool CheckForUpdates { get; init; }
 
     public bool HideCaptureBorder { get; init; }
 
     public bool CaptureCopyQueue { get; init; }
+
+    public bool CaptureEveryFrame { get; init; }
+
+    public bool CaptureMarkCheck { get; init; }
+
+    public bool CaptureEarlyCopies { get; init; }
 
     public bool DiagnosticView { get; init; }
 

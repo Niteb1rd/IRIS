@@ -11,7 +11,7 @@ public static class DiagnosticView
     {
         foreach (var marker in snapshot.Markers)
         {
-            if (bracketed.Contains(marker.Id) || nowMs - marker.LastFoundMs > pipe.BracketKeepMs)
+            if (bracketed.Contains(marker.Id) || !IndexModel.WithinKeep(marker, snapshot, nowMs, pipe))
                 continue;
             var line = marker.Line;
             items.Add(new BracketItem(new PixelRect(Math.Round(line.X), Math.Round(line.Y), Math.Round(line.Width), Math.Round(line.Height)), MatchKind.NoMatch, OverlayColor.Grey, marker.Id, Underline: true));
@@ -39,7 +39,7 @@ public static class DiagnosticView
 
         var entries = new List<PanelEntry>(shown.Count);
         foreach (var marker in shown)
-            entries.Add(Entry(marker, StatusOf(marker, nowMs, pipe)));
+            entries.Add(Entry(marker, StatusOf(marker, snapshot, pipe)));
         var endedShown = 0;
         for (var i = snapshot.EndedUnlisted.Count - 1; i >= 0 && endedShown < pipe.DiagnosticMaxEntries; i--)
         {
@@ -59,7 +59,7 @@ public static class DiagnosticView
     public static string LettersOf(MarkerRecord marker) =>
         marker.Status == PlateStatus.Confirmed && marker.Name is { Length: > 0 } name ? name : marker.Progress?.Letters ?? "---";
 
-    public static string StatusOf(MarkerRecord marker, double nowMs, PipelineSettings pipe)
+    public static string StatusOf(MarkerRecord marker, IndexSnapshot snapshot, PipelineSettings pipe)
     {
         var progress = marker.Progress;
         switch (marker.Status)
@@ -83,7 +83,7 @@ public static class DiagnosticView
                     { Rsi: RsiState.NotFound } => "RSI: not found",
                     _ => "confirmed",
                 };
-                return nowMs - marker.LastFoundMs > pipe.LostAfterMs ? text + ", tracking lost" : text;
+                return snapshot.TrackedFrameMs - marker.LastFoundMs > pipe.LostAfterAt(snapshot.NominalFrameIntervalMs) ? text + ", tracking lost" : text;
             }
         }
 

@@ -6,20 +6,18 @@ public static class ShippedModels
 
     public const string ReaderName = "B2-x1";
 
-    public const string MiningFinderName = "finder-MF1";
+    public const string MiningFinderName = "finder-MS1";
 
-    public const string MiningReaderName = "MB3-mining";
-
-    public const string MiningCharset = "0123456789,";
+    public const string MiningReaderName = "reader-MN1";
 
     private const string FinderResource = "Iris.Core.Detection.finder-R9f.bin";
     private const string FinderCalibrationResource = "Iris.Core.Detection.finder-R9f-calib.json";
     private const string ReaderResource = "Iris.Core.Detection.reader-B2-x1.bin";
     private const string ReaderCalibrationResource = "Iris.Core.Detection.reader-B2-x1-calib.json";
-    private const string MiningFinderResource = "Iris.Core.Detection.finder-MF1.bin";
-    private const string MiningFinderCalibrationResource = "Iris.Core.Detection.finder-MF1-calib.json";
-    private const string MiningReaderResource = "Iris.Core.Detection.reader-MB3-mining.bin";
-    private const string MiningReaderCalibrationResource = "Iris.Core.Detection.reader-MB3-mining-calib.json";
+    private const string MiningFinderResource = "Iris.Core.Detection.finder-MS1.bin";
+    private const string MiningFinderCalibrationResource = "Iris.Core.Detection.finder-MS1-calib.json";
+    private const string MiningReaderResource = "Iris.Core.Detection.reader-MN1.bin";
+    private const string MiningReaderCalibrationResource = "Iris.Core.Detection.reader-MN1-calib.json";
 
     public static byte[] FinderBytes() => Bytes(FinderResource);
 
@@ -57,27 +55,34 @@ public static class ShippedModels
         return (file, QuantCalibration.Parse(json, file.Layers.Select(l => l.Name).ToArray()) with { FileName = "reader-B2-x1-calib.json" });
     }
 
+    public static byte[] MiningFinderBytes() => Bytes(MiningFinderResource);
+
+    public static byte[] MiningReaderBytes() => Bytes(MiningReaderResource);
+
     public static (FinderFile File, QuantCalibration Calibration) LoadMiningFinder()
     {
-        var file = FinderFile.Load(Bytes(MiningFinderResource));
+        var file = FinderFile.Load(MiningFinderBytes());
         if (!Mining.MiningFinder.IsMiningFile(file))
-            throw new InvalidDataException("the shipped mining finder does not have the mining heads");
+            throw new InvalidDataException("the shipped mining finder is not a signal finder");
         var json = Text(MiningFinderCalibrationResource);
-        if (QuantCalibration.NamedFile(json) != "finder-MF1.bin")
+        if (QuantCalibration.NamedFile(json) != "finder-MS1.bin")
             throw new InvalidDataException("the shipped mining finder's calibration names another file");
-        return (file, QuantCalibration.Parse(json, file) with { FileName = "finder-MF1-calib.json" });
+        return (file, QuantCalibration.Parse(json, file) with { FileName = "finder-MS1-calib.json" });
     }
 
-    public static PixelReader LoadMiningReader()
+    public static (Mining.MiningReaderFile File, QuantCalibration Calibration) LoadMiningReaderParts()
     {
-        var file = PixelReaderFile.Load(Bytes(MiningReaderResource));
-        if (file.Charset != MiningCharset)
-            throw new InvalidDataException("the shipped mining reader does not read digits and commas");
+        var file = Mining.MiningReaderFile.Load(MiningReaderBytes());
         var json = Text(MiningReaderCalibrationResource);
-        if (QuantCalibration.NamedFile(json) != "MB3-mining.bin")
+        if (QuantCalibration.NamedFile(json) != "reader-MN1.bin")
             throw new InvalidDataException("the shipped mining reader's calibration names another file");
-        var calibration = QuantCalibration.Parse(json, file.Layers.Select(l => l.Name).ToArray()) with { FileName = "reader-MB3-mining-calib.json" };
-        return new PixelReader(file, calibration);
+        return (file, QuantCalibration.Parse(json, file.Layers.Select(l => l.Name).ToArray()) with { FileName = "reader-MN1-calib.json" });
+    }
+
+    public static Mining.MiningBoxReader LoadMiningReader()
+    {
+        var (file, calibration) = LoadMiningReaderParts();
+        return new Mining.MiningBoxReader(file, calibration);
     }
 
     private static Stream Open(string name) =>
