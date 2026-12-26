@@ -39,6 +39,8 @@ public sealed partial class MarkerIndex
     private Iris.Core.Mining.MiningState? _mining;
     private double _miningMs = double.NegativeInfinity;
     private PipelineGroup? _miningBy;
+    private Iris.Core.Assay.AssayState? _assay;
+    private double _assayMs = double.NegativeInfinity;
 
     public ITraceSink? Trace { get; set; }
 
@@ -131,6 +133,7 @@ public sealed partial class MarkerIndex
         LateFrameNote = _lateNote,
         BlankPictureNote = _blankNote,
         Mining = _mining,
+        Assay = _assay,
         CarriesTrackedFrame = _measuredInBatch > 0,
     };
 
@@ -151,7 +154,7 @@ public sealed partial class MarkerIndex
                 return IndexTrigger.None;
             case NewMarkerUpdate marker:
                 AddMarker(marker);
-                return IndexTrigger.None;
+                return IndexTrigger.PictureWanted;
             case TrackingHitUpdate hit:
                 ApplyHit(hit, nowMs);
                 return IndexTrigger.None;
@@ -190,7 +193,7 @@ public sealed partial class MarkerIndex
             case RequestUpdate request:
                 if (Find(request.MarkerId) >= 0 || request.MarkerId == 0)
                     AddRequest(request.MarkerId, request.Spec);
-                return IndexTrigger.None;
+                return request.Spec.OneTime ? IndexTrigger.PictureWanted : IndexTrigger.None;
             case NewFrameUpdate frame:
                 return ApplyNewFrame(frame, nowMs);
             case FrameTrackedUpdate tracked:
@@ -203,7 +206,11 @@ public sealed partial class MarkerIndex
                 _blankNote = blank.Active;
                 return IndexTrigger.None;
             case MiningUpdate mining:
+                var locked = _mining is not null;
                 ApplyMining(mining, nowMs);
+                return !locked && _mining is not null ? IndexTrigger.PictureWanted : IndexTrigger.None;
+            case AssayUpdate assay:
+                ApplyAssay(assay, nowMs);
                 return IndexTrigger.None;
             case SettingsUpdate settings:
                 _boundary = settings.Boundary;
@@ -223,6 +230,8 @@ public sealed partial class MarkerIndex
         _mining = null;
         _miningMs = double.NegativeInfinity;
         _miningBy = null;
+        _assay = null;
+        _assayMs = double.NegativeInfinity;
         _records.Clear();
         _recentlyEnded.Clear();
         _endedUnlisted.Clear();
@@ -230,6 +239,25 @@ public sealed partial class MarkerIndex
         _trackedFrameMs = double.NegativeInfinity;
         _prevTrackedFrameMs = double.NaN;
         _newFrameMs = double.NegativeInfinity;
+    }
+
+    private void ApplyAssay(AssayUpdate update, double nowMs)
+    {
+        if (update.FrameMs < _assayMs)
+        {
+            Reject(update, "assay", 0, update.FrameMs, _assayMs, PipelineGroup.Assay, nowMs);
+            return;
+        }
+
+        _assayMs = update.FrameMs;
+        _assay = update.State;
+        if (Trace.Line(_traceNowMs, "idx", "assay") is { } t)
+        {
+            t.Num("fms", update.FrameMs).Bool("read", update.State is not null);
+            if (update.State is { } state)
+                t.Num("scanMs", state.ScanMs).Int("quality", state.Quality);
+            Trace!.Write(t.Text());
+        }
     }
 
     private void ApplyMining(MiningUpdate update, double nowMs)
@@ -646,6 +674,12 @@ public sealed partial class MarkerIndex
         {
             Reject(update, "Status", update.Id, update.FrameMs, record.StatusMs, record.StatusBy, nowMs);
             return;
+        }
+
+        if (update.Forget && record.Name is { } name)
+        {
+            _session.RemoveAll(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
+            _recentlyEnded.RemoveAll(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
         }
 
         _records[index] = record with

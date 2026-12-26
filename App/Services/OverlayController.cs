@@ -8,6 +8,7 @@ using Iris.Core.Mining;
 using Iris.Core.Pipeline;
 using Iris.Core.Overlay;
 using Iris.Core.Config;
+using Iris.Core.Telemetry;
 
 namespace Iris.App.Services;
 
@@ -27,6 +28,7 @@ public sealed partial class OverlayController : IDisposable
 
     private volatile BracketRenderer? _bracketRenderer;
     private OverlayWindow? _panelWindow;
+    private TelemetryOverlay? _telemetry;
     private MiningLabelSprite? _miningSprite;
     private OverlayModel _liveModel = OverlayModel.Empty;
     private MarkerIndex? _index;
@@ -38,6 +40,7 @@ public sealed partial class OverlayController : IDisposable
     private long _modelNumber;
     private double _modelFrameMs = double.NaN;
     private volatile CaptureGate _gate = CaptureGate.Off;
+    private volatile int _costParts = -1;
     private bool _disposed;
 
     private readonly DispatcherTimer _toastTimer = new() { Interval = TimeSpan.FromSeconds(ToastSeconds) };
@@ -57,6 +60,7 @@ public sealed partial class OverlayController : IDisposable
         _toastTimer.Tick += OnToastTick;
         _timedTimer.Tick += OnTimedTick;
         services.SettingsApplied += OnSettingsApplied;
+        services.TelemetryViewApplied += OnTelemetryViewApplied;
         Hotkeys = new HotkeyManager(services.Log, services.Clock);
         Hotkeys.Pressed += OnHotkeyPressed;
     }
@@ -104,6 +108,15 @@ public sealed partial class OverlayController : IDisposable
     public void LogRenderSummary() => _bracketRenderer?.LogRenderSummary();
 
     public double TakeRenderCpuMs() => _bracketRenderer?.TakeCpuMs() ?? 0.0;
+
+    public CostParts? CostRunParts => _costParts is var parts && parts < 0 ? null : (CostParts)parts;
+
+    public void SetCostRunParts(CostParts? parts)
+    {
+        _costParts = parts is { } on ? (int)on : -1;
+        Evaluate();
+        GateChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     public bool BracketsShown => (_bracketRenderer?.IsActive ?? false) && _bracketsWanted;
 
@@ -167,8 +180,8 @@ public sealed partial class OverlayController : IDisposable
         _trace!.Write(t.EndArray().Text());
     }
 
-    private string StampText() =>
-        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"R{_modelNumber} F{(double.IsFinite(_modelFrameMs) ? _modelFrameMs : -1):0} T{StopwatchClock.Shared.NowMs:0}");
+    private string? StampText() => !_services.Settings.DeveloperStamp || CostRunParts is not null ? null
+        : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"R{_modelNumber} F{(double.IsFinite(_modelFrameMs) ? _modelFrameMs : -1):0} T{StopwatchClock.Shared.NowMs:0}");
 
     private void NotePickup(MarkerIndex index, IndexSnapshot snapshot, double nowMs)
     {
@@ -286,10 +299,13 @@ public sealed partial class OverlayController : IDisposable
         var visibleInCapture = _services.Settings.OverlayShownInCapture;
         _panelWindow?.SetVisibleInCapture(visibleInCapture);
         _bracketRenderer?.SetVisibleInCapture(visibleInCapture);
+        _telemetry?.SetVisibleInCapture(visibleInCapture);
         if (_timedRun.IsActive && !_services.Settings.OverlayDisabled)
             EndTimedRun(expired: false);
         Evaluate();
     }
+
+    private void OnTelemetryViewApplied(object? sender, EventArgs e) => Evaluate();
 
     private void Evaluate()
     {
@@ -315,6 +331,7 @@ public sealed partial class OverlayController : IDisposable
         if (disabled)
         {
             _bracketRenderer?.Hide();
+            _telemetry?.Hide();
             if (toast is null)
                 _panelWindow?.HideOverlay();
             else
@@ -325,7 +342,8 @@ public sealed partial class OverlayController : IDisposable
         var liveModel = _liveModel;
         _bracketsWanted = liveModel.Brackets.Count > 0;
         UpdateMiningSprite(liveModel.Mining, settings.MiningLabelZoomPercent / 100.0);
-        if (liveModel.Brackets.Count > 0 || liveModel.Mining is not null || _trace is not null)
+        var cost = CostRunParts;
+        if (liveModel.Brackets.Count > 0 || liveModel.Mining is not null || (_trace is not null && cost is null))
             EnsureBracketRenderer().Show(snapshot.Bounds, snapshot.Handle, liveModel);
         else
             _bracketRenderer?.Hide();
@@ -334,6 +352,11 @@ public sealed partial class OverlayController : IDisposable
             EnsurePanelWindow().Present(WithNotes(liveModel), snapshot.Bounds, settings, toast);
         else
             _panelWindow?.Present(liveModel, snapshot.Bounds, settings, toast);
+
+        if (settings.TelemetryEnabled && cost?.HasFlag(CostParts.Values) != false)
+            (_telemetry ??= new TelemetryOverlay(() => _services.LatestTelemetry(), WarnWindow, settings.OverlayShownInCapture)).Show(snapshot.Bounds, _services.TelemetryView, settings.UiAccentColor);
+        else
+            _telemetry?.Hide();
     }
 
     private void UpdateMiningSprite(MiningLabelItem? look, double zoom)
@@ -382,13 +405,14 @@ public sealed partial class OverlayController : IDisposable
     {
         _bracketRenderer?.Hide();
         _panelWindow?.HideOverlay();
+        _telemetry?.Hide();
     }
 
     private void WarnWindow(string text) => _services.Log.Write(_services.Clock.UtcNow, text);
 
     private BracketRenderer EnsureBracketRenderer() =>
         _bracketRenderer ??= new BracketRenderer(
-            RenderModel, WarnWindow, _services.Settings.OverlayShownInCapture, _services.Milestones.BracketDrawn, _trace is null ? null : new Func<string>(StampText));
+            RenderModel, WarnWindow, _services.Settings.OverlayShownInCapture, _services.Milestones.BracketDrawn, _trace is null ? null : new Func<string?>(StampText));
 
     private OverlayWindow EnsurePanelWindow() => _panelWindow ??= new OverlayWindow(WarnWindow, _services.Settings.OverlayShownInCapture);
 
@@ -398,6 +422,7 @@ public sealed partial class OverlayController : IDisposable
             return;
         _disposed = true;
         _services.SettingsApplied -= OnSettingsApplied;
+        _services.TelemetryViewApplied -= OnTelemetryViewApplied;
         Hotkeys.Pressed -= OnHotkeyPressed;
         Hotkeys.Dispose();
         _toastTimer.Stop();
@@ -410,6 +435,8 @@ public sealed partial class OverlayController : IDisposable
         _tracker.Dispose();
         _panelWindow?.Close();
         _panelWindow = null;
+        _telemetry?.Dispose();
+        _telemetry = null;
         var renderer = _bracketRenderer;
         _bracketRenderer = null;
         renderer?.Dispose();

@@ -48,6 +48,8 @@ public sealed partial class LiveDetectionService : IDisposable
     private readonly Thread _scanThread;
     private readonly Thread _cacheThread;
     private readonly Thread _miningThread;
+    private readonly Thread _assayThread;
+    private readonly AssayInbox _assayInbox = new();
     private volatile PipelineEnvironment? _environment;
     private volatile bool _running;
 
@@ -62,12 +64,19 @@ public sealed partial class LiveDetectionService : IDisposable
     private bool _sourceDelivered;
     private double _noPictureMs;
     private double _lastAskMs = double.NaN;
+    private readonly CaptureNeed _need = new();
     private readonly LateFrameMonitor _lateFrames = new(0);
     private readonly LateFrameWindow _lateNote = new();
     private readonly BlankPictureWatch _blankNote = new();
     private bool _blankLogged;
     private double _lastFrameMs;
+    private readonly CaptureDemand _demand = new();
+    private IndexSubscription? _wanted;
+    private int _letGo;
+    private long _picturesTaken;
     private long _newestSeenRequestId;
+    private long _refusedWindowRequestId;
+    private bool _windowCopyRefusedLogged;
     private readonly Queue<FrameInFlight> _framesInFlight = new();
     private readonly List<ScanInFlight> _scansInFlight = new();
     private readonly PreciseWait _pollWait = new();
@@ -84,6 +93,7 @@ public sealed partial class LiveDetectionService : IDisposable
     private double _lastIndexPublishMs;
 
     private int _miningCropsKept;
+    private int _assayPanelsKept;
     private int _readCropsKept;
     private int _verifiedCropsKept;
     private readonly int[] _lossGroupsKept = new int[2];
@@ -122,6 +132,7 @@ public sealed partial class LiveDetectionService : IDisposable
         _scanThread = new Thread(ScanLoop) { Name = "IRIS scan", IsBackground = true, Priority = ThreadPriority.BelowNormal };
         _cacheThread = new Thread(CacheLoop) { Name = "IRIS cache", IsBackground = true, Priority = ThreadPriority.BelowNormal };
         _miningThread = new Thread(MiningLoop) { Name = "IRIS mining", IsBackground = true, Priority = ThreadPriority.BelowNormal };
+        _assayThread = new Thread(AssayLoop) { Name = "IRIS assay", IsBackground = true, Priority = ThreadPriority.BelowNormal };
     }
 
     public void Start()
@@ -136,6 +147,7 @@ public sealed partial class LiveDetectionService : IDisposable
         _scanThread.Start();
         _cacheThread.Start();
         _miningThread.Start();
+        _assayThread.Start();
         _captureThread.Start();
     }
 
@@ -156,15 +168,18 @@ public sealed partial class LiveDetectionService : IDisposable
         var readsEnded = JoinThread(_readsThread, "reads", 3);
         var scanEnded = JoinThread(_scanThread, "scan", 3);
         var miningEnded = JoinThread(_miningThread, "mining", 3);
+        var assayEnded = JoinThread(_assayThread, "assay", 3);
         var cacheEnded = JoinThread(_cacheThread, "cache", 5);
         var indexEnded = JoinThread(_indexThread, "index", 3);
         if (readsEnded && scanEnded)
             _birthCrops.Dispose();
         _trace?.Dispose();
 
-        AllThreadsEnded = captureEnded && trackingEnded && stoppedEnded && readsEnded && scanEnded && miningEnded && cacheEnded && indexEnded;
-        if (!trackingEnded || !stoppedEnded || !readsEnded || !scanEnded || !miningEnded || !cacheEnded || !indexEnded)
+        AllThreadsEnded = captureEnded && trackingEnded && stoppedEnded && readsEnded && scanEnded && miningEnded && assayEnded && cacheEnded && indexEnded;
+        if (!trackingEnded || !stoppedEnded || !readsEnded || !scanEnded || !miningEnded || !assayEnded || !cacheEnded || !indexEnded)
             return;
+
+        _assayInbox.Dispose();
 
         if (captureEnded)
         {
@@ -184,6 +199,8 @@ public sealed partial class LiveDetectionService : IDisposable
             Log($"Live detection: the {name} thread did not end within {seconds} s of shutdown; its wait handles are left alone (it is a background thread and ends with the process)");
         return ended;
     }
+
+    public long PicturesTaken => Interlocked.Read(ref _picturesTaken);
 
     private void OnGateChanged(object? sender, EventArgs e)
     {

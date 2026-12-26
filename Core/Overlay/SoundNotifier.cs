@@ -22,6 +22,7 @@ public sealed class SoundNotifier
     private string? _lastLabel;
     private double _forgetCheckMs = double.NegativeInfinity;
     private readonly HashSet<string> _oresThisSignal = new(StringComparer.OrdinalIgnoreCase);
+    private (double ScanMs, int Quality, double ConfirmedMs)? _readingTaken;
 
     public void Use(SoundConfig config, SocialConfig list, IReadOnlyDictionary<string, double> durationsMs) =>
         Volatile.Write(ref _rules, new Rules(config, list, durationsMs));
@@ -74,24 +75,36 @@ public sealed class SoundNotifier
         }
     }
 
+    public void Quality(double scanMs, int quality, double confirmedMs, double nowMs, bool busy = false)
+    {
+        if (double.IsNaN(scanMs))
+            return;
+        var reading = (scanMs, quality, confirmedMs);
+        var rules = Volatile.Read(ref _rules);
+        if (reading == _readingTaken || !rules.HasQualityRules || busy || nowMs < _blockedUntilMs)
+            return;
+        _readingTaken = reading;
+        if (rules.QualityRule(quality) is { } rule)
+            Add(new Candidate(rule.Key, rule.Sound, rule.Priority, nowMs, Reading: true), nowMs);
+    }
+
     public string? Due(double nowMs, bool busy = false)
     {
         if (_pending.Count == 0 || nowMs - _firstPendingMs < BurstWaitMs)
             return null;
-        if (nowMs - _firstPendingMs > StaleMs)
+        var candidates = _pending.OrderBy(c => c.Priority).ThenBy(c => c.AtMs).ToList();
+        _pending.Clear();
+        var stale = nowMs - _firstPendingMs > StaleMs;
+        _firstPendingMs = double.NaN;
+        if (stale || busy || nowMs < _blockedUntilMs)
         {
-            _pending.Clear();
-            _firstPendingMs = double.NaN;
+            OfferAgain(candidates, 0);
             return null;
         }
         var rules = Volatile.Read(ref _rules);
-        var candidates = _pending.ToList();
-        _pending.Clear();
-        _firstPendingMs = double.NaN;
-        if (busy || nowMs < _blockedUntilMs)
-            return null;
-        foreach (var candidate in candidates.OrderBy(c => c.Priority).ThenBy(c => c.AtMs))
+        for (var i = 0; i < candidates.Count; i++)
         {
+            var candidate = candidates[i];
             if (_ruleSilentUntil.TryGetValue(candidate.RuleKey, out var until) && nowMs < until)
                 continue;
             var length = rules.DurationMs(candidate.Sound);
@@ -99,9 +112,19 @@ public sealed class SoundNotifier
                 continue;
             _ruleSilentUntil[candidate.RuleKey] = nowMs + rules.CooldownMs(candidate.RuleKey);
             _blockedUntilMs = nowMs + Math.Max(GapMs, length.Value);
+            OfferAgain(candidates, i + 1);
             return candidate.Sound;
         }
         return null;
+    }
+
+    private void OfferAgain(List<Candidate> dropped, int from)
+    {
+        for (var i = from; i < dropped.Count; i++)
+        {
+            if (dropped[i].Reading)
+                _readingTaken = null;
+        }
     }
 
     private void Add(Candidate candidate, double nowMs)
@@ -111,7 +134,7 @@ public sealed class SoundNotifier
         _pending.Add(candidate);
     }
 
-    private readonly record struct Candidate(string RuleKey, string Sound, int Priority, double AtMs);
+    private readonly record struct Candidate(string RuleKey, string Sound, int Priority, double AtMs, bool Reading = false);
 
     private sealed record Rule(string Key, string Sound, int Priority);
 
@@ -121,9 +144,11 @@ public sealed class SoundNotifier
 
         private const int KindStep = 100;
         private const int MiningPriority = 1000;
+        private const string QualityKey = "quality:";
 
         private readonly Dictionary<(MatchKind, OverlayColor), Rule> _name = new();
         private readonly List<(string Ore, Rule Rule)> _mining = new();
+        private readonly List<(int AtLeast, Rule Rule)> _quality = new();
         private readonly IReadOnlyDictionary<string, double> _durations;
         private readonly double _nameCooldownMs;
         private readonly double _miningCooldownMs;
@@ -150,7 +175,13 @@ public sealed class SoundNotifier
                     _name[(kind, rule.Color)] = entry;
             }
             foreach (var rule in config.MiningRules)
-                _mining.Add((rule.Ore, new Rule("mining:" + rule.Ore, rule.Sound, MiningPriority)));
+            {
+                if (rule.QualityAtLeast is { } atLeast)
+                    _quality.Add((atLeast, new Rule(QualityKey + atLeast.ToString(System.Globalization.CultureInfo.InvariantCulture), rule.Sound, MiningPriority)));
+                else
+                    _mining.Add((rule.Ore, new Rule("mining:" + rule.Ore, rule.Sound, MiningPriority)));
+            }
+            _quality.Sort((a, b) => b.AtLeast.CompareTo(a.AtLeast));
         }
 
         public Rule? NameRule(MatchKind kind, OverlayColor color) => _name.GetValueOrDefault((kind, color));
@@ -169,9 +200,22 @@ public sealed class SoundNotifier
             }
         }
 
+        public bool HasQualityRules => _quality.Count > 0;
+
+        public Rule? QualityRule(int quality)
+        {
+            foreach (var (atLeast, rule) in _quality)
+            {
+                if (quality >= atLeast)
+                    return rule;
+            }
+            return null;
+        }
+
         public double? DurationMs(string sound) => _durations.TryGetValue(sound, out var ms) ? ms : null;
 
-        public double CooldownMs(string ruleKey) => ruleKey.StartsWith("mining:", StringComparison.Ordinal) ? _miningCooldownMs : _nameCooldownMs;
+        public double CooldownMs(string ruleKey) =>
+            ruleKey.StartsWith("mining:", StringComparison.Ordinal) || ruleKey.StartsWith(QualityKey, StringComparison.Ordinal) ? _miningCooldownMs : _nameCooldownMs;
 
         private static IEnumerable<MatchKind> Kinds(SoundRuleKind kind) => kind switch
         {

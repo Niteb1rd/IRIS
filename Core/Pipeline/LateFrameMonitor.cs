@@ -28,6 +28,8 @@ public sealed class LateFrameMonitor
         _lastLogMs = double.NegativeInfinity;
     }
 
+    public void SkipGap() => _lastFrameMs = double.NaN;
+
     public double MedianIntervalMs
     {
         get

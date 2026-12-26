@@ -124,6 +124,7 @@ public sealed partial class WgcFrameSource
             return "the game window has no size";
 
         _itemClosed = false;
+        _gaveFrames = false;
         _arrived.Reset();
         _copyQueueWanted = UseCopyQueue;
         _copyQueueOn = UseCopyQueue && !s_copyQueueBroken;
@@ -141,8 +142,27 @@ public sealed partial class WgcFrameSource
         CaptureBorder.Apply(session, hideBorder, _borderless, Log);
         _everyFrameWanted = EveryFrame;
         MinUpdateMs = CapturePacing.Apply(session, _everyFrameWanted, Log);
+        _askedIntervalMs = MinUpdateMs;
         session.StartCapture();
         return null;
+    }
+
+    private void ApplyInterval()
+    {
+        if (double.IsNaN(MinUpdateMs) || _intervalRefused || !_gaveFrames || Math.Abs(WantedIntervalMs - _askedIntervalMs) < 1.0)
+            return;
+        try
+        {
+            _session!.MinUpdateInterval = TimeSpan.FromMilliseconds(WantedIntervalMs);
+            _askedIntervalMs = WantedIntervalMs;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _intervalRefused = true;
+            Log?.Invoke("Capture on demand: Windows refused another interval (" + ex.GetType().Name + "); it brings every frame of the game until IRIS starts again");
+            if (_askedIntervalMs > MinUpdateMs)
+                throw;
+        }
     }
 
     private FrameArrival Acquire(long tick, int timeoutMs)
@@ -167,8 +187,9 @@ public sealed partial class WgcFrameSource
 
             if (tick - _lastFrameTick > LiveSettings.CaptureNoFrameRestartMs)
             {
+                var worked = _gaveFrames;
                 Release();
-                _retryAtTick = Environment.TickCount64 + LiveSettings.CaptureRetryAfterFailureMs;
+                _retryAtTick = worked ? 0 : Environment.TickCount64 + LiveSettings.CaptureRetryAfterFailureMs;
                 return Unavailable($"window capture delivered no frames for {LiveSettings.CaptureNoFrameRestartMs / 1000} s and is set up again");
             }
 
@@ -177,6 +198,7 @@ public sealed partial class WgcFrameSource
 
         var acquiredAtMs = StopwatchClock.Shared.NowMs;
         _lastFrameTick = Environment.TickCount64;
+        _gaveFrames = true;
         var content = newest.ContentSize;
         if (content.Width != _poolSize.Width || content.Height != _poolSize.Height)
         {

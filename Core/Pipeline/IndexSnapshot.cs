@@ -53,6 +53,8 @@ public sealed class IndexSnapshot
 
     public Iris.Core.Mining.MiningState? Mining { get; init; }
 
+    public Iris.Core.Assay.AssayState? Assay { get; init; }
+
     public double? LoopIntervalMs => double.IsNaN(PrevTrackedFrameMs) || double.IsNegativeInfinity(TrackedFrameMs) ? null : TrackedFrameMs - PrevTrackedFrameMs;
 
     public double NominalFrameIntervalMs
@@ -65,6 +67,9 @@ public sealed class IndexSnapshot
             return loop.HasValue && loop.Value > 0.0 ? loop.Value : LiveSettings.DefaultFrameIntervalMs;
         }
     }
+
+    public double NextFrameMs(double nowMs) =>
+        double.IsFinite(NewFrameMs) ? Math.Max(NewFrameMs + NominalFrameIntervalMs, nowMs - NominalFrameIntervalMs) : nowMs;
 
     public MarkerRecord? Find(int id)
     {

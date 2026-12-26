@@ -84,7 +84,7 @@ public static class StarCitizenDisplaySettings
         };
     }
 
-    private static bool TryFindAttribute(string? xmlText, string name, out string? value)
+    internal static bool TryFindAttribute(string? xmlText, string name, out string? value)
     {
         value = null;
         if (string.IsNullOrWhiteSpace(xmlText))

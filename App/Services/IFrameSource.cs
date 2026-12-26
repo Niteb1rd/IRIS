@@ -22,6 +22,10 @@ public interface IFrameSource : IDisposable
 
     void ReleaseHeldFrame();
 
+    void LetGo();
+
+    bool Rests { get; }
+
     CopyIssue IssueHeldFrameCopies(IReadOnlyList<Rect> regions, bool firstIsScan);
 
     ReadbackState Poll(ReadbackTicket ticket);
@@ -41,7 +45,9 @@ public readonly record struct ReadbackInfo(bool CopyQueue, double MarkMs, int Ea
     public static ReadbackInfo None => new(false, double.NaN);
 }
 
-public readonly record struct CopyIssue(GrabStatus Status, string? Message, ReadbackTicket Patches, ReadbackTicket Scan, double IssueMs)
+public readonly record struct CopyIssue(GrabStatus Status, string? Message, ReadbackTicket Patches, ReadbackTicket Scan, double IssueMs, bool RegionOutside = false)
 {
     public static CopyIssue Unavailable(string message) => new(GrabStatus.Unavailable, message, default, default, 0.0);
+
+    public static CopyIssue Outside(string message) => Unavailable(message) with { RegionOutside = true };
 }

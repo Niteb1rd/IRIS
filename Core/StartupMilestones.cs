@@ -14,6 +14,7 @@ public sealed class StartupMilestones
     private int _rsiFailed;
     private int _bracket;
     private int _mining;
+    private int _assay;
 
     public StartupMilestones(ILog log, IClock clock)
     {
@@ -55,6 +56,9 @@ public sealed class StartupMilestones
     public void BracketDrawn() => Once(ref _bracket, "overlay works, first bracket drawn");
 
     public void MiningSignalFound(string text) => Once(ref _mining, "first mining signal found: " + text);
+
+    public void ScanPanelRead(int quality) =>
+        Once(ref _assay, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first scan panel read: highest quality {quality}"));
 
 
     private void Once(ref int flag, string text)

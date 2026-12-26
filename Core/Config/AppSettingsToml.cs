@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Iris.Core.Lookup;
 using Iris.Core.Overlay;
+using Iris.Core.Telemetry;
 using Tomlyn;
 using Tomlyn.Model;
 
@@ -37,7 +38,7 @@ public static class AppSettingsToml
         "boundary_top", "boundary_bottom", "boundary_left", "boundary_right",
         "mining_boundary_top_px", "mining_boundary_bottom_px", "mining_boundary_width_px",
         "name_tracking_disabled", "name_brackets_disabled", "info_panel_disabled",
-        "cpu_usage", "developer_trace", "diagnostic_view", "tracking_loss_display_seconds", "capture_method_override", "show_overlay_in_recordings", "hide_capture_border", "capture_copy_queue", "capture_every_frame", "capture_mark_check", "capture_early_copies", "check_for_updates",
+        "cpu_usage", "developer_trace", "diagnostic_view", "developer_stamp", "tracking_loss_display_seconds", "capture_method_override", "show_overlay_in_recordings", "hide_capture_border", "capture_copy_queue", "capture_every_frame", "capture_only_on_demand", "capture_mark_check", "capture_early_copies", "check_for_updates", "telemetry_enabled", "telemetry_port", "telemetry_log_fields",
         "settings_window_scale", "settings_dark_mode", "overlay_disabled", "hotkey_toggle_overlay",
         "hotkey_timed_overlay", "timed_overlay_seconds", "mining_disabled", "mining_label_zoom_percent", "panel_org_display", "panel_main_org_only", "import_mode",
         "hotkey_interactive_overlay", "dossier_width_percent", "date_format", "ui_accent_color", "sound_volume_percent", "ui_curve_percent",
@@ -45,7 +46,7 @@ public static class AppSettingsToml
 
     private static readonly string[] RetiredKeys =
     {
-        "interactive_exit_key", "panel_enabled", "hotkey_toggle_panel", "interactive_overlay_drawing", OldTopGapKey, "nameplate_tracking_fps", "mining_pixel_reader",
+        "interactive_exit_key", "panel_enabled", "hotkey_toggle_panel", "interactive_overlay_drawing", OldTopGapKey, "nameplate_tracking_fps", "mining_pixel_reader", "capture_on_demand",
         OldTextSizeKey, OldPanelWidthKey, OldRightGapKey, OldVerticalGapKey, OldCaptureMethodKey, OldVisibleInCaptureKey,
     };
 
@@ -98,6 +99,7 @@ public static class AppSettingsToml
         sb.AppendLine($"cpu_usage = {SocialConfigToml.Quote(CpuUsageText(settings.CpuUsage))}");
         sb.AppendLine($"developer_trace = {SocialConfigToml.Quote(TraceModeText(settings.DeveloperTrace))}");
         sb.AppendLine($"diagnostic_view = {Bool(settings.DiagnosticView)}");
+        sb.AppendLine($"developer_stamp = {Bool(settings.DeveloperStamp)}");
         sb.AppendLine($"boundary_top = {ClampBoundary(settings.BoundaryTop)}");
         sb.AppendLine($"boundary_bottom = {ClampBoundary(settings.BoundaryBottom)}");
         sb.AppendLine($"boundary_left = {ClampBoundary(settings.BoundaryLeft)}");
@@ -111,9 +113,13 @@ public static class AppSettingsToml
         sb.AppendLine($"hide_capture_border = {Bool(settings.HideCaptureBorder)}");
         sb.AppendLine($"capture_copy_queue = {Bool(settings.CaptureCopyQueue)}");
         sb.AppendLine($"capture_every_frame = {Bool(settings.CaptureEveryFrame)}");
+        sb.AppendLine($"capture_only_on_demand = {Bool(settings.CaptureOnlyOnDemand)}");
         sb.AppendLine($"capture_mark_check = {Bool(settings.CaptureMarkCheck)}");
         sb.AppendLine($"capture_early_copies = {Bool(settings.CaptureEarlyCopies)}");
         sb.AppendLine($"check_for_updates = {Bool(settings.CheckForUpdates)}");
+        sb.AppendLine($"telemetry_enabled = {Bool(settings.TelemetryEnabled)}");
+        sb.AppendLine($"telemetry_port = {Math.Clamp(settings.TelemetryPort, TelemetrySettings.PortMin, TelemetrySettings.PortMax)}");
+        sb.AppendLine($"telemetry_log_fields = {Bool(settings.TelemetryLogFields)}");
         sb.AppendLine($"settings_window_scale = {WriteWindowScale(settings.SettingsWindowScale)}");
         sb.AppendLine($"settings_dark_mode = {SocialConfigToml.Quote(DarkModeText(settings.SettingsDarkMode))}");
         sb.AppendLine($"overlay_disabled = {Bool(settings.OverlayDisabled)}");
@@ -339,8 +345,8 @@ public static class AppSettingsToml
             : TextSizeFromPixels(ReadInt(root, OldTextSizeKey, OldTextSizeMax, OldTextSizeMin, OldTextSizeMax, warnings));
 
         var verticalGapKey = !root.ContainsKey(OldVerticalGapKey) && root.ContainsKey(OldTopGapKey) ? OldTopGapKey : OldVerticalGapKey;
-        var oldVerticalGap = ReadInt(root, verticalGapKey, defaults.InfoPanelTopPercent, OldGapMin, OldGapMax, warnings);
-        var oldRightGap = ReadInt(root, OldRightGapKey, 100 - defaults.InfoPanelLeftPercent - defaults.InfoPanelWidthPercent, OldGapMin, OldGapMax, warnings);
+        var oldVerticalGap = ReadInt(root, verticalGapKey, OldGapDefault, OldGapMin, OldGapMax, warnings);
+        var oldRightGap = ReadInt(root, OldRightGapKey, OldGapDefault, OldGapMin, OldGapMax, warnings);
         var oldPanelKeys = root.ContainsKey(OldPanelWidthKey) || root.ContainsKey(OldRightGapKey) || root.ContainsKey(verticalGapKey);
 
         var newInfoKeys = InfoPanelKeys.Any(root.ContainsKey);
@@ -372,6 +378,7 @@ public static class AppSettingsToml
         var cpuUsage = ReadCpuUsage(root, defaults.CpuUsage, warnings);
         var developerTrace = ReadTraceMode(root, defaults.DeveloperTrace, warnings);
         var diagnosticView = ReadBool(root, "diagnostic_view", defaults.DiagnosticView, warnings);
+        var developerStamp = ReadBool(root, "developer_stamp", defaults.DeveloperStamp, warnings);
         var lossSeconds = SnapLossSeconds(ReadInt(root, "tracking_loss_display_seconds", defaults.TrackingLossDisplaySeconds,
             AppSettings.TrackingLossSecondsMin, AppSettings.TrackingLossSecondsMax, warnings));
 
@@ -382,9 +389,13 @@ public static class AppSettingsToml
         var hideBorder = ReadBool(root, "hide_capture_border", defaults.HideCaptureBorder, warnings);
         var copyQueue = ReadBool(root, "capture_copy_queue", defaults.CaptureCopyQueue, warnings);
         var everyFrame = ReadBool(root, "capture_every_frame", defaults.CaptureEveryFrame, warnings);
+        var onDemand = ReadBool(root, "capture_only_on_demand", defaults.CaptureOnlyOnDemand, warnings);
         var markCheck = ReadBool(root, "capture_mark_check", defaults.CaptureMarkCheck, warnings);
         var earlyCopies = ReadBool(root, "capture_early_copies", defaults.CaptureEarlyCopies, warnings);
         var checkForUpdates = ReadBool(root, "check_for_updates", defaults.CheckForUpdates, warnings);
+        var telemetryEnabled = ReadBool(root, "telemetry_enabled", defaults.TelemetryEnabled, warnings);
+        var telemetryPort = ReadInt(root, "telemetry_port", defaults.TelemetryPort, TelemetrySettings.PortMin, TelemetrySettings.PortMax, warnings);
+        var telemetryLogFields = ReadBool(root, "telemetry_log_fields", defaults.TelemetryLogFields, warnings);
         var windowScale = ReadWindowScale(root, defaults.SettingsWindowScale, warnings);
         var darkMode = ReadDarkMode(root, defaults.SettingsDarkMode, warnings);
         var overlayDisabled = ReadBool(root, "overlay_disabled", defaults.OverlayDisabled, warnings);
@@ -446,15 +457,20 @@ public static class AppSettingsToml
             CpuUsage = cpuUsage,
             DeveloperTrace = developerTrace,
             DiagnosticView = diagnosticView,
+            DeveloperStamp = developerStamp,
             TrackingLossDisplaySeconds = lossSeconds,
             CaptureMethodOverride = captureOverride,
             ShowOverlayInRecordings = showOverlay,
             HideCaptureBorder = hideBorder,
             CaptureCopyQueue = copyQueue,
             CaptureEveryFrame = everyFrame,
+            CaptureOnlyOnDemand = onDemand,
             CaptureMarkCheck = markCheck,
             CaptureEarlyCopies = earlyCopies,
             CheckForUpdates = checkForUpdates,
+            TelemetryEnabled = telemetryEnabled,
+            TelemetryPort = telemetryPort,
+            TelemetryLogFields = telemetryLogFields,
             SettingsWindowScale = windowScale,
             SettingsDarkMode = darkMode,
             CacheTtlDays = ttl,
@@ -558,6 +574,8 @@ public static class AppSettingsToml
     private const int OldTextSizeMax = 25;
     private const int OldGapMin = 0;
     private const int OldGapMax = 15;
+
+    private const int OldGapDefault = 5;
 
     internal static int SnapTextSize(int percent)
     {

@@ -60,7 +60,7 @@ public sealed class CutTextBlock : TextBlock
             Show(_full);
             return;
         }
-        var room = RenderSize.Width - Padding.Left - Padding.Right;
+        var room = Math.Min(RenderSize.Width, MaxWidth) - Padding.Left - Padding.Right;
         if (!(room > 0))
             return;
         var shown = Text ?? string.Empty;

@@ -22,35 +22,64 @@ public sealed class MiningReaderFile
     public static ReadOnlySpan<byte> Magic => "IRISMR01"u8;
 
     public string Design = "", Info = "";
+
+    public int Version = 1;
+
+    public string Characters = "";
+
+    public int ClassCount => Version == 1 ? Classes : Characters.Length + 1;
+
     public double InScale;
     public int ZeroPoint;
     public List<Layer> Layers = new();
 
     public int Attention;
 
-    public static MiningReaderFile Load(byte[] bytes)
+    public static MiningReaderFile Load(byte[] bytes) => Load(bytes, 1);
+
+    public static MiningReaderFile Load(byte[] bytes, int version)
     {
+        if (version is not (1 or 2))
+            throw new ArgumentOutOfRangeException(nameof(version));
         using var r = new BinaryReader(new MemoryStream(bytes, writable: false), Encoding.UTF8);
         try
         {
             if (!r.ReadBytes(8).AsSpan().SequenceEqual(Magic))
                 throw new InvalidDataException("not a mining reader file");
-            if (r.ReadUInt32() != 1)
+            if (r.ReadUInt32() != version)
                 throw new InvalidDataException("unknown mining reader file version");
-            var f = new MiningReaderFile { Design = Text(r), Info = Text(r), InScale = r.ReadDouble(), ZeroPoint = Size(r) };
+            var f = new MiningReaderFile { Version = version, Design = Text(r), Info = Text(r), InScale = r.ReadDouble(), ZeroPoint = Size(r) };
             if (!(f.InScale > 0) || !double.IsFinite(f.InScale) || f.ZeroPoint > 255)
                 throw new InvalidDataException("mining reader input out of range");
-            if (Text(r) != ChannelList || Text(r) != TokenList)
+            if (Text(r) != ChannelList)
                 throw new InvalidDataException("the mining reader's channels or tokens are not the ones IRIS reads");
-            double[] rule =
-            [
-                NumberCrop.DigitShare, NumberCrop.DropShare, NumberCrop.MarginDigits, NumberCrop.PositionStep, NumberCrop.AimDigitPx, NumberCrop.MaxFactor,
-                NumberCrop.StraightenDegrees,
-            ];
+            double[] rule;
+            if (version == 1)
+            {
+                if (Text(r) != TokenList)
+                    throw new InvalidDataException("the mining reader's channels or tokens are not the ones IRIS reads");
+                rule =
+                [
+                    NumberCrop.DigitShare, NumberCrop.DropShare, NumberCrop.MarginDigits, NumberCrop.PositionStep, NumberCrop.AimDigitPx, NumberCrop.MaxFactor,
+                    NumberCrop.StraightenDegrees,
+                ];
+            }
+            else
+            {
+                f.Characters = Text(r);
+                if (f.Characters.Length is < 1 or > 255 || f.Characters.Distinct().Count() != f.Characters.Length)
+                    throw new InvalidDataException("the assay reader's characters are out of range");
+                rule =
+                [
+                    Assay.AssayFrame.CropMarginAcross, Assay.AssayFrame.CropMarginDown, Assay.AssayFrame.CropAimPx, Assay.AssayFrame.CropLeastFactor,
+                    Assay.AssayFrame.CropMostFactor, NumberCrop.PositionStep,
+                ];
+            }
+
             foreach (var value in rule)
             {
                 if (r.ReadDouble() != value)
-                    throw new InvalidDataException("the mining reader was trained on another crop rule");
+                    throw new InvalidDataException(version == 2 ? "the scan panel reader was trained on another crop rule" : "the mining reader was trained on another crop rule");
             }
 
             var n = Size(r);
@@ -104,7 +133,7 @@ public sealed class MiningReaderFile
                 && (!l.Residual || (l.O == l.I && l.PoolH == 1 && l.PoolW == 1 && k > 0))
                 && (k < f.Attention ? l.DilX == 1 && l.Relu
                     : attention ? l.O == 1 && l.Kh == 1 && l.Kw == 1 && !l.Relu && !l.Residual && l.PoolH == 1 && l.PoolW == 1
-                    : l.Kh == 1 && l.PoolH == 1 && l.PoolW == 1 && (last ? !l.Relu && !l.Residual && l.O == Classes : l.Relu));
+                    : l.Kh == 1 && l.PoolH == 1 && l.PoolW == 1 && (last ? !l.Relu && !l.Residual && l.O == f.ClassCount : l.Relu));
             if (!fits || l.W.Any(v => !float.IsFinite(v)) || l.B.Any(v => !float.IsFinite(v)))
                 throw new InvalidDataException("the mining reader's layer " + l.Name + " does not fit");
             if (!attention)

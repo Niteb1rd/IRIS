@@ -5,11 +5,13 @@ using System.Diagnostics;
 using System.Linq;
 using System.Windows.Threading;
 using Iris.App.Views;
+using Iris.App.Views.Pages;
 using Iris.Core;
 using Iris.Core.Config;
 using Iris.Core.Lookup;
 using Iris.Core.Overlay;
 using Iris.Core.Pipeline;
+using Iris.Core.Telemetry;
 
 namespace Iris.App.Services;
 
@@ -574,7 +576,7 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
         {
             Exit(returnToGame: false);
             Open(null);
-            _window?.ShowSettingsPage();
+            _window?.ShowPage(SettingsPage.PageId);
         }
         finally
         {
@@ -590,8 +592,12 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
             dispatcher.BeginInvoke(new Action(() => OnOverlayDisabledChanged(sender, e)));
             return;
         }
-        if (!_disposed && _services.IsOverlayDisabled && _window is { IsEditing: true } window)
+        if (_disposed || _window is not { } window)
+            return;
+        if (_services.IsOverlayDisabled && window.IsEditing)
             window.CancelEditor();
+        else if (!window.IsEditing)
+            window.RefreshPage();
     }
 
     public bool ChangeSettings(Func<AppSettings, AppSettings> change)
@@ -627,6 +633,20 @@ public sealed partial class InteractiveOverlay : IInteractiveHost, IDisposable
             _window?.ShowMessage("IRIS: " + saved.Error);
         return saved.Success;
     }
+
+    public TelemetryView TelemetryView => _services.TelemetryView;
+
+    public bool ChangeTelemetryView(Func<TelemetryView, TelemetryView> change)
+    {
+        var saved = _services.UpdateTelemetryView(change);
+        if (!saved.Success)
+            _window?.ShowMessage("IRIS: " + saved.Error);
+        return saved.Success;
+    }
+
+    public TelemetrySnapshot? Telemetry => _services.LatestTelemetry();
+
+    public TelemetryState TelemetryState => _services.TelemetryReaderState();
 
     public IReadOnlyList<string> MiningOres() =>
         new Iris.Core.Mining.MiningTableSource(_services.Paths.MiningFile).Current(0).Resources.Select(r => r.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();

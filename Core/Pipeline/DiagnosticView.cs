@@ -73,6 +73,7 @@ public static class DiagnosticView
                     { Kind: ReadKind.Excluded } => "excluded",
                     { Kind: ReadKind.Contact } => "excluded: contact code",
                     { Kind: ReadKind.Stop } stop => "stopped: " + ReasonText(stop.Reason),
+                    { Reason: PixelReadPath.MultiWord or "notoneword" } label => "stopped: " + ReasonText(label.Reason),
                     _ => "stopped",
                 };
             case PlateStatus.Confirmed:
@@ -93,6 +94,7 @@ public static class DiagnosticView
             return "ignored: RSI does not know the name";
         return progress.Kind switch
         {
+            ReadKind.Name when progress.HeldBack => $"{progress.Agreeing} reads agree, waiting (perhaps a label: a row above it)",
             ReadKind.Name when progress.Agreeing >= progress.Needed => $"{progress.Agreeing} reads agree, waiting (O/0 or time)",
             ReadKind.Name => $"reading: {progress.Agreeing} of {progress.Needed} agree",
             ReadKind.Excluded => "excluded name",
@@ -106,11 +108,12 @@ public static class DiagnosticView
     {
         null or "" => "no reason given",
         ReadResult.NoDistanceLine => "no plate here",
-        "multiword" => "a label, not a handle",
+        PixelReadPath.MultiWord => "a label, not a handle",
         "nothing" => "no name row",
         PixelReadPath.MultiRow => "wrapped name, a row not found",
         PixelReadPath.LowMargin => "letters unsure",
         PixelReadPath.NoRead => "row not readable",
+        PixelReadPath.NotOneName => "rows that are not one name",
         "notoneword" => "two words, not a handle",
         _ => reason,
     };

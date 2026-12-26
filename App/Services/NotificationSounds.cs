@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows.Threading;
+using Iris.Core.Assay;
 using Iris.Core.Config;
 using Iris.Core.Mining;
 using Iris.Core.Overlay;
@@ -31,7 +32,7 @@ public sealed class NotificationSounds
         Refresh();
     }
 
-    public void Feed(IReadOnlyList<BracketItem> brackets, MiningState? mining, double nowMs)
+    public void Feed(IReadOnlyList<BracketItem> brackets, MiningState? mining, AssayState? assay, double nowMs)
     {
         var list = _services.CurrentConfig;
         if (!ReferenceEquals(list, Volatile.Read(ref _usedList)))
@@ -39,9 +40,12 @@ public sealed class NotificationSounds
             Volatile.Write(ref _usedList, list);
             _notifier.Use(Volatile.Read(ref _usedSounds), list, Volatile.Read(ref _usedLengths));
         }
+        var busy = _services.Sounds.IsPlaying;
         _notifier.Brackets(brackets, nowMs);
         _notifier.Mining(mining?.LockedMs ?? double.NaN, mining?.Label, nowMs);
-        if (_notifier.Due(nowMs, busy: _services.Sounds.IsPlaying) is { } sound)
+        if (assay is not null)
+            _notifier.Quality(assay.ScanMs, assay.Quality, assay.ConfirmedMs, nowMs, busy);
+        if (_notifier.Due(nowMs, busy) is { } sound)
             _dispatcher.BeginInvoke(new Action(() => Notify(sound)));
     }
 

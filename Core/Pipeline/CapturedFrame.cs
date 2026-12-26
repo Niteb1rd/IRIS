@@ -128,7 +128,14 @@ public sealed class CapturedFrame
         return ScanState == ScanReadState.Ready;
     }
 
-    public Mat ScanBuffer => _scanBuffer ??= new Mat();
+    public Mat ScanBuffer => _scanBuffer ??= _hub.LendScanBuffer();
+
+    internal Mat? TakeScanBuffer()
+    {
+        var buffer = _scanBuffer;
+        _scanBuffer = null;
+        return buffer;
+    }
 
     public Mat PatchBuffer(int index)
     {
@@ -192,6 +199,7 @@ public sealed class FrameHub : IDisposable
     private readonly Lock _gate = new();
     private readonly Stack<CapturedFrame> _free = new();
     private readonly List<CapturedFrame> _all = new();
+    private readonly Stack<Mat> _scanBuffers = new();
     private CapturedFrame? _newest;
     private CapturedFrame? _newestReads;
     private CapturedFrame? _newestScan;
@@ -231,13 +239,36 @@ public sealed class FrameHub : IDisposable
         return frame;
     }
 
+    public int FreeScanBuffers
+    {
+        get
+        {
+            lock (_gate)
+                return _scanBuffers.Count;
+        }
+    }
+
+    internal Mat LendScanBuffer()
+    {
+        lock (_gate)
+            return _scanBuffers.Count > 0 ? _scanBuffers.Pop() : new Mat();
+    }
+
     internal void Return(CapturedFrame frame)
     {
+        var buffer = frame.TakeScanBuffer();
         lock (_gate)
         {
             if (!_disposed)
+            {
                 _free.Push(frame);
+                if (buffer is not null)
+                    _scanBuffers.Push(buffer);
+                return;
+            }
         }
+
+        buffer?.Dispose();
     }
 
     public long Publish(CapturedFrame frame)
@@ -322,6 +353,9 @@ public sealed class FrameHub : IDisposable
             _disposed = true;
             _free.Clear();
             _newest = _newestReads = _newestScan = null;
+            foreach (var buffer in _scanBuffers)
+                buffer.Dispose();
+            _scanBuffers.Clear();
         }
 
         foreach (var frame in _all)

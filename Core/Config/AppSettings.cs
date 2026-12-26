@@ -134,11 +134,21 @@ public sealed record AppSettings
 
     public bool CaptureEveryFrame { get; init; }
 
+    public bool CaptureOnlyOnDemand { get; init; }
+
     public bool CaptureMarkCheck { get; init; }
 
     public bool CaptureEarlyCopies { get; init; }
 
+    public bool TelemetryEnabled { get; init; }
+
+    public int TelemetryPort { get; init; }
+
+    public bool TelemetryLogFields { get; init; }
+
     public bool DiagnosticView { get; init; }
+
+    public bool DeveloperStamp { get; init; }
 
     public bool NameTrackingDisabled { get; init; }
 

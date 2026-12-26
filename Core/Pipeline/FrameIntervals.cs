@@ -4,8 +4,9 @@ public sealed class FrameIntervals
 {
     public const int Kept = 8;
 
-    private readonly List<double> _gaps = new();
+    private readonly Queue<(double FrameMs, double GapMs)> _gaps = new(Kept);
     private double _last = double.NaN;
+    private int _stretch;
 
     public void Reset()
     {
@@ -13,17 +14,22 @@ public sealed class FrameIntervals
         _last = double.NaN;
     }
 
-    public void Add(double frameMs)
+    public void Add(double frameMs, int stretch = 0)
     {
-        if (!double.IsNaN(_last) && frameMs > _last)
+        if (stretch == _stretch && frameMs > _last)
         {
-            _gaps.Add(frameMs - _last);
-            while (_gaps.Count > Kept)
-                _gaps.RemoveAt(0);
+            if (_gaps.Count == Kept)
+                _gaps.Dequeue();
+            _gaps.Enqueue((frameMs, frameMs - _last));
         }
 
         _last = frameMs;
+        _stretch = stretch;
     }
+
+    public bool IsMeasured => _gaps.Count == Kept;
+
+    public bool IsFresh(double nowMs) => IsMeasured && nowMs - _gaps.Peek().FrameMs <= LiveSettings.FrameIntervalFreshMs;
 
     public double MedianMs
     {
@@ -31,7 +37,7 @@ public sealed class FrameIntervals
         {
             if (_gaps.Count == 0)
                 return double.NaN;
-            var sorted = _gaps.OrderBy(v => v).ToList();
+            var sorted = _gaps.Select(g => g.GapMs).OrderBy(v => v).ToList();
             return sorted[sorted.Count / 2];
         }
     }

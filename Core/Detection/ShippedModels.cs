@@ -85,6 +85,50 @@ public static class ShippedModels
         return new Mining.MiningBoxReader(file, calibration);
     }
 
+    public const string AssayFinderName = "finder-SF1", AssayPointsName = "finder-SP1", AssayFieldsName = "finder-SL1";
+
+    public const string AssayTextName = "reader-ST1", AssayFirstNumbersName = "reader-SN1", AssaySecondNumbersName = "reader-SN2";
+
+    public static byte[] AssayBytes(string name) => Bytes("Iris.Core.Detection." + name + ".bin");
+
+    public static (FinderFile File, QuantCalibration Calibration) LoadAssayNet(string name)
+    {
+        var file = FinderFile.Load(AssayBytes(name));
+        if (file.Version != 4)
+            throw new InvalidDataException("the shipped " + name + " is not an assay network");
+        var json = Text("Iris.Core.Detection." + name + "-calib.json");
+        if (QuantCalibration.NamedFile(json) != name + ".bin")
+            throw new InvalidDataException("the shipped " + name + "'s calibration names another file");
+        return (file, QuantCalibration.Parse(json, file) with { FileName = name + "-calib.json" });
+    }
+
+    public static (Mining.MiningReaderFile File, QuantCalibration Calibration) LoadAssayReader(string name)
+    {
+        var file = Mining.MiningReaderFile.Load(AssayBytes(name), version: 2);
+        var json = Text("Iris.Core.Detection." + name + "-calib.json");
+        if (QuantCalibration.NamedFile(json) != name + ".bin")
+            throw new InvalidDataException("the shipped " + name + "'s calibration names another file");
+        return (file, QuantCalibration.Parse(json, file.Layers.Select(l => l.Name).ToArray()) with { FileName = name + "-calib.json" });
+    }
+
+    public static Assay.AssayChain LoadAssayChain(Assay.AssaySettings? settings = null)
+    {
+        Assay.AssayNet Net(string name)
+        {
+            var (file, calibration) = LoadAssayNet(name);
+            return new Assay.AssayNet(file, calibration);
+        }
+
+        Assay.AssayReader Reader(string name)
+        {
+            var (file, calibration) = LoadAssayReader(name);
+            return new Assay.AssayReader(file, calibration);
+        }
+
+        return new Assay.AssayChain(Net(AssayFinderName), Net(AssayPointsName), Net(AssayFieldsName), Reader(AssayTextName), Reader(AssayFirstNumbersName),
+            Reader(AssaySecondNumbersName), settings);
+    }
+
     private static Stream Open(string name) =>
         typeof(ShippedModels).Assembly.GetManifestResourceStream(name) ?? throw new InvalidDataException("Embedded resource " + name + " is missing.");
 

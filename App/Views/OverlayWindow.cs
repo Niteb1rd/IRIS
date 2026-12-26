@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -19,14 +17,10 @@ public sealed class OverlayWindow : IDisposable
 
     private readonly Action<string>? _warn;
     private readonly OverlayPainter _painter;
-    private LayeredWindow? _window;
-    private bool _failed;
+    private readonly DrawnWindow _window;
     private bool _closed;
-    private bool _updateFailedLogged;
     private bool _retryUpdate;
     private int _updateFailures;
-    private bool _visibleInCapture;
-    private bool _excluded = true;
     private PixelRect _bounds;
     private bool _hasBounds;
     private PixelRect _fit;
@@ -37,23 +31,17 @@ public sealed class OverlayWindow : IDisposable
     private DispatcherTimer? _motionTimer;
     private bool _motionFrame;
 
-    private DrawingVisual? _visual;
-    private RenderTargetBitmap? _target;
     private PanelCurve? _curve;
     private bool _curveFailed;
-    private int _targetWidth;
-    private int _targetHeight;
 
     public OverlayWindow(Action<string>? warn = null, bool visibleInCapture = false)
     {
         _warn = warn;
-        _visibleInCapture = visibleInCapture;
+        _window = new DrawnWindow("The panel overlay window", warn, visibleInCapture);
         _painter = new OverlayPainter();
     }
 
-    private bool IsShown => _window is { IsShown: true };
-
-    private IntPtr Handle => _window?.Handle ?? IntPtr.Zero;
+    private bool IsShown => _window.IsShown;
 
     public void Close() => Dispose();
 
@@ -63,67 +51,16 @@ public sealed class OverlayWindow : IDisposable
             return;
         _closed = true;
         _motionTimer?.Stop();
-        var window = _window;
-        _window = null;
-        if (window is not null)
-        {
-            window.Dispose();
-        }
-
-        _visual = null;
-        _target = null;
+        _window.Dispose();
         _curve?.Dispose();
         _curve = null;
     }
 
-    private bool EnsureWindow()
-    {
-        if (_window is not null)
-            return true;
-        if (_failed || _closed)
-            return false;
-
-        try
-        {
-            _window = new LayeredWindow();
-        }
-        catch (Exception ex) when (ex is Win32Exception or DllNotFoundException or EntryPointNotFoundException or MarshalDirectiveException)
-        {
-            Fail($"The panel overlay window could not be created ({ex.Message})");
-            return false;
-        }
-
-        _excluded = CaptureExclusion.Apply(Handle, _visibleInCapture);
-        if (!_excluded && !_visibleInCapture)
-        {
-            _warn?.Invoke($"The panel overlay window could not be excluded from screen capture; it shows in screenshots and recordings");
-        }
-
-        return true;
-    }
-
-    private void Fail(string text)
-    {
-        _failed = true;
-        _warn?.Invoke(text + "; the overlay stays off");
-    }
-
-    public void SetVisibleInCapture(bool visible)
-    {
-        if (visible == _visibleInCapture)
-            return;
-        _visibleInCapture = visible;
-        if (_window is null)
-            return;
-
-        _excluded = CaptureExclusion.Apply(Handle, _visibleInCapture);
-        if (!_excluded && !_visibleInCapture)
-            _warn?.Invoke($"The panel overlay window could not be excluded from screen capture; it shows in screenshots and recordings");
-    }
+    public void SetVisibleInCapture(bool visible) => _window.SetVisibleInCapture(visible);
 
     public void Present(OverlayModel model, PixelRect bounds, AppSettings settings, string? toast = null)
     {
-        if (_closed || _failed)
+        if (_closed || _window.Failed)
             return;
 
         var boundsChanged = !_hasBounds || bounds != _bounds;
@@ -155,13 +92,13 @@ public sealed class OverlayWindow : IDisposable
 
         var fitChanged = fit != _fit;
         _fit = fit;
-        if (!EnsureWindow())
-            return;
-
         _painter.SetContent(layout, fit, bounds.Height);
         _retryUpdate = false;
-        if (!Update())
+        var (width, height) = ((int)Math.Round(fit.Width), (int)Math.Round(fit.Height));
+        if (!_window.Present(_painter.Paint, (int)Math.Round(bounds.X + fit.X), (int)Math.Round(bounds.Y + fit.Y), width, height, (picture, bits, stride) => DrawCurved(picture, bits, stride, width, height)))
         {
+            if (_window.Failed)
+                return;
             _retryUpdate = true;
             _updateFailures++;
             if (_updateFailures >= MaxFailuresShown && IsShown)
@@ -174,13 +111,8 @@ public sealed class OverlayWindow : IDisposable
         }
 
         _updateFailures = 0;
-
-        var window = _window!;
-        var firstShow = !window.IsShown;
-        if (firstShow)
-            window.Show();
-        if (firstShow || boundsChanged || fitChanged)
-            window.AssertTopmost();
+        if (boundsChanged || fitChanged)
+            _window.AssertTopmost();
         KeepMoving(now);
     }
 
@@ -218,83 +150,19 @@ public sealed class OverlayWindow : IDisposable
     private void HideWindow()
     {
         _motionTimer?.Stop();
-        _window?.Hide();
+        _window.Hide();
         _retryUpdate = false;
         _updateFailures = 0;
     }
 
-    private bool Update()
-    {
-        var window = _window!;
-        var width = (int)Math.Round(_fit.Width);
-        var height = (int)Math.Round(_fit.Height);
-        if (width <= 0 || height <= 0)
-            return false;
-
-        var surfaceWidth = Bucket(width);
-        var surfaceHeight = Bucket(height);
-        var bits = window.BeginSurface(surfaceWidth, surfaceHeight);
-        if (bits == IntPtr.Zero)
-        {
-            if (!_updateFailedLogged)
-            {
-                _updateFailedLogged = true;
-                _warn?.Invoke($"The panel overlay window's bitmap could not be made ({surfaceWidth}x{surfaceHeight}); it is tried again at the next change");
-            }
-
-            return false;
-        }
-
-        try
-        {
-            if (_visual is null || _target is null || _targetWidth != surfaceWidth || _targetHeight != surfaceHeight)
-            {
-                _visual ??= new DrawingVisual();
-                _target = new RenderTargetBitmap(surfaceWidth, surfaceHeight, 96.0, 96.0, PixelFormats.Pbgra32);
-                _targetWidth = surfaceWidth;
-                _targetHeight = surfaceHeight;
-            }
-
-            _target.Clear();
-            using (var context = _visual.RenderOpen())
-                _painter.Paint(context);
-            _target.Render(_visual);
-            if (!DrawCurved(bits, window.Stride, width, height))
-                _target.CopyPixels(new Int32Rect(0, 0, width, height), bits, window.Stride * surfaceHeight, window.Stride);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or OutOfMemoryException or COMException)
-        {
-            if (!_updateFailedLogged)
-            {
-                _updateFailedLogged = true;
-                _warn?.Invoke($"The panel overlay could not be drawn ({ex.GetType().Name}: {ex.Message}); it is tried again at the next change");
-            }
-
-            _target = null;
-            return false;
-        }
-
-        var x = (int)Math.Round(_bounds.X + _fit.X);
-        var y = (int)Math.Round(_bounds.Y + _fit.Y);
-        if (window.Commit(x, y, width, height))
-            return true;
-        if (!_updateFailedLogged)
-        {
-            _updateFailedLogged = true;
-            _warn?.Invoke($"Windows refused to update the panel overlay window (UpdateLayeredWindow failed); it is tried again at the next change");
-        }
-
-        return false;
-    }
-
-    private bool DrawCurved(IntPtr bits, int stride, int width, int height)
+    private bool DrawCurved(RenderTargetBitmap picture, IntPtr bits, int stride, int width, int height)
     {
         var depth = CurveDepth();
         if (depth <= 0 || _curveFailed)
             return false;
         try
         {
-            (_curve ??= new PanelCurve()).Draw(_target!, bits, stride, width, height, _fit, _bounds.Width, _bounds.Height, depth);
+            (_curve ??= new PanelCurve()).Draw(picture, bits, stride, width, height, _fit, _bounds.Width, _bounds.Height, depth);
             return true;
         }
         catch (Exception ex) when (ex is OpenCvSharp.OpenCVException or OpenCvSharp.OpenCvSharpException or DllNotFoundException or ArgumentException)
@@ -306,8 +174,6 @@ public sealed class OverlayWindow : IDisposable
     }
 
     private double CurveDepth() => _settings is { } settings ? ScreenCurve.DepthFor(settings.UiCurvePercent) : 0;
-
-    private static int Bucket(int size) => (size + LiveSettings.SurfaceBucketPx - 1) / LiveSettings.SurfaceBucketPx * LiveSettings.SurfaceBucketPx;
 
     private bool SameContent(OverlayModel model) =>
         _model is not null && ReferenceEquals(model.Panel, _model.Panel) && model.Note == _model.Note;

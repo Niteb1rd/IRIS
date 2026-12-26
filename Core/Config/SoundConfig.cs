@@ -16,7 +16,12 @@ public enum SoundRuleKind
 
 public sealed record NameSoundRule(SoundRuleKind Kind, OverlayColor Color, string Sound);
 
-public sealed record MiningSoundRule(string Ore, string Sound);
+public sealed record MiningSoundRule(string Ore, string Sound, int? QualityAtLeast = null)
+{
+    public bool IsQuality => QualityAtLeast is not null;
+
+    public static MiningSoundRule Quality(int atLeast, string sound) => new(string.Empty, sound, atLeast);
+}
 
 public sealed record UserSound(string Name, string File, int VolumePercent);
 
@@ -29,6 +34,16 @@ public sealed record SoundConfig
     public const int DefaultMiningCooldownSeconds = 5;
     public const int VolumePercentStep = 5;
 
+    public const string QualityChoice = "Ore Quality";
+
+    public const int QualityMin = 0;
+    public const int QualityMax = 999;
+
+    public const int DefaultQuality = 900;
+    public const int QualityStep = 50;
+
+    public const int FirstRunQuality = 800;
+
     public const int NameMaxLength = 20;
 
     public const int DefaultVolumePercent = 100;
@@ -36,6 +51,11 @@ public sealed record SoundConfig
     public static readonly IReadOnlyList<int> DefaultVolumes = [.. Enum.GetValues<AlertSound>().Select(_ => DefaultVolumePercent)];
 
     public static SoundConfig Defaults { get; } = new();
+
+    public static SoundConfig FirstRun { get; } = new()
+    {
+        MiningRules = [MiningSoundRule.Quality(FirstRunQuality, UiSounds.NameOf(AlertSound.ComputerBleep))],
+    };
 
     public int NameCooldownSeconds { get; init; } = DefaultNameCooldownSeconds;
 
@@ -50,6 +70,42 @@ public sealed record SoundConfig
     public IReadOnlyList<MiningSoundRule> MiningRules { get; init; } = [];
 
     public IEnumerable<string> SoundNames => Enum.GetValues<AlertSound>().Select(UiSounds.NameOf).Concat(UserSounds.Select(u => u.Name));
+
+    public bool HearsQualityRule(int soundVolumePercent)
+    {
+        if (soundVolumePercent <= 0)
+            return false;
+        for (var i = 0; i < MiningRules.Count; i++)
+        {
+            var rule = MiningRules[i];
+            if (rule.IsQuality && (BuiltIn(rule.Sound) is { } sound ? VolumeOf(sound) : FindUserSound(rule.Sound)?.VolumePercent ?? 0) > 0)
+                return true;
+        }
+
+        return false;
+    }
+
+    public int QualityWhileTyped(int? typed, int now, int began)
+    {
+        bool Free(int number) => number == now || !MiningRules.Any(rule => rule.QualityAtLeast == number);
+        return typed is { } number && Free(number) ? number : Free(began) ? began : now;
+    }
+
+    public int? FreeQuality()
+    {
+        var taken = MiningRules.Where(r => r.IsQuality).Select(r => r.QualityAtLeast!.Value).ToHashSet();
+        for (var n = DefaultQuality; n >= QualityMin; n -= QualityStep)
+        {
+            if (!taken.Contains(n))
+                return n;
+        }
+        for (var n = QualityMax; n >= QualityMin; n--)
+        {
+            if (!taken.Contains(n))
+                return n;
+        }
+        return null;
+    }
 
     public int VolumeOf(AlertSound sound) => (int)sound < Volumes.Count ? Volumes[(int)sound] : DefaultVolumes[(int)sound];
 
@@ -169,7 +225,10 @@ public static class SoundConfigToml
         {
             sb.AppendLine();
             sb.AppendLine("[[mining_rules]]");
-            sb.AppendLine($"ore = {SocialConfigToml.Quote(rule.Ore)}");
+            if (rule.QualityAtLeast is { } quality)
+                sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"quality = {quality}"));
+            else
+                sb.AppendLine($"ore = {SocialConfigToml.Quote(rule.Ore)}");
             sb.AppendLine($"sound = {SocialConfigToml.Quote(rule.Sound)}");
         }
         return sb.ToString();
@@ -269,7 +328,16 @@ public static class SoundConfigToml
         {
             var ore = Text(table, "ore");
             var sound = Text(table, "sound");
-            if (ore is { Length: > 0 } && sound is not null && names.Contains(sound) && !miningRules.Any(r => string.Equals(r.Ore, ore, StringComparison.OrdinalIgnoreCase)))
+            if (table.TryGetValue("quality", out var number))
+            {
+                if (number is long quality && quality >= SoundConfig.QualityMin && quality <= SoundConfig.QualityMax && ore is null
+                    && sound is not null && names.Contains(sound) && !miningRules.Any(r => r.QualityAtLeast == quality))
+                    miningRules.Add(MiningSoundRule.Quality((int)quality, sound));
+                else
+                    warnings.Add("A Mining Signal Ore Quality rule was left out: its number or sound is not valid, or another rule has its number.");
+            }
+            else if (ore is { Length: > 0 } && sound is not null && names.Contains(sound)
+                     && !miningRules.Any(r => !r.IsQuality && string.Equals(r.Ore, ore, StringComparison.OrdinalIgnoreCase)))
                 miningRules.Add(new MiningSoundRule(ore, sound));
             else
                 warnings.Add("A Mining Signal rule was left out: its ore or sound is not valid, or another rule has its ore.");
@@ -281,7 +349,7 @@ public static class SoundConfigToml
     public static SoundConfig Load(string path, List<string> warnings)
     {
         if (!File.Exists(path))
-            return SoundConfig.Defaults;
+            return SoundConfig.FirstRun;
         try
         {
             return Read(BoundedFile.ReadText(path, CacheSettings.ConfigMaxFileBytes), warnings);

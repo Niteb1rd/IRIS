@@ -51,7 +51,7 @@ internal sealed class BracketRenderer : IDisposable
     private string? _loopProblem;
     private readonly Action _firstBracketDrawn;
     private bool _bracketDrawn;
-    private readonly Func<string>? _stampText;
+    private readonly Func<string?>? _stampText;
     private StampWindow? _stamp;
     private volatile MiningLabelSprite? _labelSprite;
 
@@ -65,7 +65,7 @@ internal sealed class BracketRenderer : IDisposable
     private bool _labelFailed;
 
     public BracketRenderer(
-        Func<OverlayModel, double, OverlayModel> modelProvider, Action<string> warn, bool visibleInCapture, Action firstBracketDrawn, Func<string>? stampText = null)
+        Func<OverlayModel, double, OverlayModel> modelProvider, Action<string> warn, bool visibleInCapture, Action firstBracketDrawn, Func<string?>? stampText = null)
     {
         _stampText = stampText;
         _modelProvider = modelProvider;
@@ -212,8 +212,10 @@ internal sealed class BracketRenderer : IDisposable
                         LastPresentEndMs = StopwatchClock.Shared.NowMs;
                     }
                     PresentLabel(model, target.Bounds);
-                    if (_stampText is not null)
-                        (_stamp ??= new StampWindow(_warn, _visibleInCapture)).Show(target.Bounds, _stampText());
+                    if (_stampText?.Invoke() is { } stamp)
+                        (_stamp ??= new StampWindow(_warn, _visibleInCapture)).Show(target.Bounds, stamp);
+                    else
+                        _stamp?.Hide();
                     _stats?.AddFrame((Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency, redraw);
 
                     var waitStarted = Stopwatch.GetTimestamp();

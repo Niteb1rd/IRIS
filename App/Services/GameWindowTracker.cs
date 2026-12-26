@@ -384,7 +384,7 @@ public sealed class GameWindowTracker : IDisposable
         }
     }
 
-    private static string? TryReadText(string path)
+    internal static string? TryReadText(string path)
     {
         try
         {
@@ -398,7 +398,7 @@ public sealed class GameWindowTracker : IDisposable
         }
     }
 
-    private static IEnumerable<(string path, DateTime modifiedUtc)> FindAttributesCandidates(string clientDirectory)
+    internal static IEnumerable<(string path, DateTime modifiedUtc)> FindAttributesCandidates(string clientDirectory)
     {
         var found = new List<(string path, DateTime modifiedUtc)>();
         try

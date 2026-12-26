@@ -68,6 +68,7 @@ public sealed partial class AppServices : IDisposable
         Refresher = new CacheRefresher(database, rsi, Clock, CacheSettings);
         Sounds = new UiSoundPlayer(log, Clock);
         LoadSoundSettings();
+        LoadTelemetryView();
     }
 
     public IClock Clock => SystemClock.Instance;

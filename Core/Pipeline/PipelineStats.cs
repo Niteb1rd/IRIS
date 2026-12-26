@@ -14,11 +14,12 @@ public enum PipelineGroup
     Index,
     Cache,
     Mining,
+    Assay,
 }
 
 public sealed class PipelineStats
 {
-    public const int GroupCount = 9;
+    public const int GroupCount = 10;
 
     private readonly double[] _busyMs = new double[GroupCount];
     private readonly int[] _skipped = new int[GroupCount];
@@ -30,6 +31,11 @@ public sealed class PipelineStats
     private int _miningLowerLocks;
     private int _miningNoNumber;
     private int _lossMining, _lossMiningUnsure, _lossOverCap;
+    private readonly List<double> _assayLookMs = new();
+    private int _assayPanels;
+    private int _assayNumbers;
+    private int _assayCounted;
+    private int _assayPassedOver;
     private readonly List<double> _scanReadMs = new();
     private readonly List<double> _scanChecksMs = new();
     private readonly List<double> _checkEachMs = new();
@@ -52,6 +58,7 @@ public sealed class PipelineStats
     private readonly List<double> _plateCheckMs = new();
     private int _identityPixelReads, _backReads, _backAgreed, _backWaiting, _backUnconfirmed;
     private readonly List<double> _identityPixelMs = new();
+    private int _labelReads, _rowsAbove, _labelStopped, _labelNamed, _labelHeld;
 
     private int _ftSteps, _ftHits, _ftLostSkipped, _takeBacks, _voteRead, _voteShape;
     private readonly List<double> _ftMs = new();
@@ -82,6 +89,9 @@ public sealed class PipelineStats
     private readonly int[] _bandTracks = new int[Bands], _bandTracksFound = new int[Bands];
     private readonly int[] _bandChecks = new int[Bands], _bandChecksPassed = new int[Bands];
     private double _windowStartMs;
+    private readonly double[] _wishMs = new double[Enum.GetValues<PictureWish>().Length];
+    private PictureWish _wish;
+    private double _wishSinceMs = double.NaN;
     private int _gameFrames;
     private double _firstGameFrameMs;
     private double _lastGameFrameMs;
@@ -170,6 +180,30 @@ public sealed class PipelineStats
             _miningNoNumber++;
     }
 
+    public void AddAssayLook(double ms, bool panel, bool number)
+    {
+        lock (_gate)
+        {
+            _assayLookMs.Add(ms);
+            if (panel)
+                _assayPanels++;
+            if (number)
+                _assayNumbers++;
+        }
+    }
+
+    public void AddAssayCounted()
+    {
+        lock (_gate)
+            _assayCounted++;
+    }
+
+    public void AddAssayPassedOver()
+    {
+        lock (_gate)
+            _assayPassedOver++;
+    }
+
     public void AddLossGroup(bool unsure, bool written)
     {
         lock (_gate)
@@ -181,6 +215,32 @@ public sealed class PipelineStats
             else
                 _lossMining++;
         }
+    }
+
+    public void AddWish(PictureWish wish, double nowMs)
+    {
+        lock (_gate)
+        {
+            CloseWish(nowMs);
+            _wish = wish;
+        }
+    }
+
+    private void CloseWish(double nowMs)
+    {
+        if (nowMs > _wishSinceMs)
+            _wishMs[(int)_wish] += nowMs - _wishSinceMs;
+        _wishSinceMs = nowMs;
+    }
+
+    private string WishText()
+    {
+        var all = _wishMs.Sum();
+        if (!(all > 0.0))
+            return string.Empty;
+        double Share(PictureWish wish) => 100.0 * _wishMs[(int)wish] / all;
+        return string.Create(CultureInfo.InvariantCulture,
+            $"pictures wanted: every frame {Share(PictureWish.Every):0} % of the time, the next one {Share(PictureWish.Next):0} %, at a thread's rate {Share(PictureWish.AtRate):0} %, none {Share(PictureWish.None):0} %; ");
     }
 
     public void AddGameFrame(double frameMs)
@@ -514,6 +574,35 @@ public sealed class PipelineStats
             _backUnconfirmed++;
     }
 
+    public void AddLabelSign(LabelSign sign)
+    {
+        if (sign == LabelSign.None)
+            return;
+        lock (_gate)
+        {
+            if (sign == LabelSign.RowAbove)
+                _rowsAbove++;
+            else
+                _labelReads++;
+        }
+    }
+
+    public void AddLabelStopped(bool named)
+    {
+        lock (_gate)
+        {
+            _labelStopped++;
+            if (named)
+                _labelNamed++;
+        }
+    }
+
+    public void AddLabelHeld()
+    {
+        lock (_gate)
+            _labelHeld++;
+    }
+
     public void AddBirthCropDropped()
     {
         lock (_gate)
@@ -648,7 +737,12 @@ public sealed class PipelineStats
         }
     }
 
-    public void Restart(double nowMs) => TakeSummary(nowMs, 0, 0, 0);
+    public void Restart(double nowMs)
+    {
+        TakeSummary(nowMs, 0, 0, 0);
+        lock (_gate)
+            _wishSinceMs = double.NaN;
+    }
 
     public bool IsDue(double nowMs, double everyMs)
     {
@@ -668,6 +762,7 @@ public sealed class PipelineStats
             var confirmedShare = _confirmedAttempts == 0 ? 0.0 : 100.0 * _confirmedFound / _confirmedAttempts;
             var gameRate = LiveStats.FrameRate(_gameFrames, _firstGameFrameMs, _lastGameFrameMs);
             var trackedRate = seconds > 0 ? _trackedFrames / seconds : 0.0;
+            CloseWish(nowMs);
             var line = string.Concat(
                 string.Create(inv, $"Live detection: {_scanMs.Count} scans in {seconds:0} s (average {Average(_scanMs):0.0} ms, p95 {LiveStats.Percentile95(_scanMs):0.0} ms, longest scan {Max(_scanMs):0.0} ms; scan region read after publish: average {Average(_scanReadMs):0.0} ms, p95 {LiveStats.Percentile95(_scanReadMs):0.0} ms, {_scanUnavailable} scan ticks without the scan region, {_scanPaused} paused while newborn markers were undecided), scan marker checks (average / p95) {Average(_scanChecksMs):0.0} / {LiveStats.Percentile95(_scanChecksMs):0.0} ms "),
                 string.Create(inv, $"(one check {Average(_checkEachMs):0.00} / {LiveStats.Percentile95(_checkEachMs):0.00} ms, at most {_checksMost} checks a tick), "),
@@ -683,6 +778,8 @@ public sealed class PipelineStats
                     : string.Create(inv, $"pixel checks of other markers {_plateChecks} ({_plateChecksPassed} passed), of stopped markers {_stoppedChecks} ({_stoppedChecksPassed} passed), time average {Average(_plateCheckMs):0.0} ms, p95 {LiveStats.Percentile95(_plateCheckMs):0.0} ms; confirmed checks skipped (tracked and read-backed) {_checksSkipped}; "),
                 _backReads == 0 ? string.Empty
                     : string.Create(inv, $"read-backed brackets: {_backReads} reads of confirmed plates ({_identityPixelReads} on the pixel path, average {Average(_identityPixelMs):0.0} ms), {_backAgreed} agreed, {_backWaiting} while the bracket waited, {_backUnconfirmed} plates un-confirmed; "),
+                _labelReads + _rowsAbove + _labelStopped + _labelHeld == 0 ? string.Empty
+                    : string.Create(inv, $"labels: {_labelReads} label reads, {_rowsAbove} reads with a row above that was not the name's, {_labelStopped} plates stopped as labels ({_labelNamed} with a confirmed name), {_labelHeld} plates whose name waited; "),
                 _ftSteps + _ftLostSkipped + _takeBacks == 0 ? string.Empty
                     : string.Create(inv, $"finder tracking: {_ftSteps} finder steps of tracked plates, {_ftHits} placed, {_ftLostSkipped} lost plates not searched, {_takeBacks} taken back by a read; finder per tick average {Average(_ftMs):0.0} ms, p95 {LiveStats.Percentile95(_ftMs):0.0} ms; contradiction votes: {_voteRead} reads, {_voteShape} shapes; "),
                 _pixelReads + _readsSlowed == 0 ? string.Empty
@@ -694,8 +791,10 @@ public sealed class PipelineStats
                 string.Create(inv, $"confirmed plates: distance line found {confirmedShare:0.0} % of {_confirmedAttempts} tracking attempts; template follows {_follows} of {_followEligible} plates' frames that could take one; "),
                 BandText(),
                 string.Create(inv, $"capture: {_captureMethodText}, delay average {Average(_captureDelayMs):0.0} ms, p95 {LiveStats.Percentile95(_captureDelayMs):0.0} ms, late frames {_lateFrames}, worst {_lateWorstMs:0} ms; region readback: {_readbackFull} pictures dropped with every copy batch busy, {_readbackFramesGivenUp} frames given up, {_readbackScansSkipped} scan regions skipped, {_readbackScansGivenUp} given up; "),
-                string.Create(inv, $"game frames ~{gameRate:0}/s, tracked ~{trackedRate:0}/s; "),
+                WishText(),
+                string.Create(inv, $"captured ~{gameRate:0}/s, tracked ~{trackedRate:0}/s; "),
                 string.Create(inv, $"mining: {_miningSearchMs.Count} searches (average {Average(_miningSearchMs):0.00} ms, p95 {LiveStats.Percentile95(_miningSearchMs):0.00} ms), {_miningLocks} locks ({_miningLowerLocks} on the 2nd or 3rd candidate), {_miningNoNumber} finds without a number, {_miningReadMs.Count} tracking looks (average {Average(_miningReadMs):0.00} ms, p95 {LiveStats.Percentile95(_miningReadMs):0.00} ms); "),
+                string.Create(inv, $"scan panel: {_assayLookMs.Count} looks (average {Average(_assayLookMs):0.00} ms, p95 {LiveStats.Percentile95(_assayLookMs):0.00} ms), {_assayPanels} with a panel, {_assayNumbers} with a sure number, {_assayCounted} numbers counted, {_assayPassedOver} pictures passed over; "),
                 string.Create(inv, $"loss crops: mining {_lossMining} (unsure {_lossMiningUnsure}), {_lossOverCap} over the folder cap; "),
                 IndexText(index),
                 CpuText(seconds * 1000.0));
@@ -712,6 +811,8 @@ public sealed class PipelineStats
             _miningLowerLocks = 0;
             _miningNoNumber = 0;
             _lossMining = _lossMiningUnsure = _lossOverCap = 0;
+            _assayLookMs.Clear();
+            _assayPanels = _assayNumbers = _assayCounted = _assayPassedOver = 0;
             _scanReadMs.Clear();
             _scanUnavailable = 0;
             _scanPaused = 0;
@@ -727,6 +828,7 @@ public sealed class PipelineStats
             _plateChecks = _plateChecksPassed = _stoppedChecks = _stoppedChecksPassed = _checksSkipped = 0;
             _plateCheckMs.Clear();
             _identityPixelReads = _backReads = _backAgreed = _backWaiting = _backUnconfirmed = 0;
+            _labelReads = _rowsAbove = _labelStopped = _labelNamed = _labelHeld = 0;
             _identityPixelMs.Clear();
             _ftSteps = _ftHits = _ftLostSkipped = _takeBacks = _voteRead = _voteShape = 0;
             _ftMs.Clear();
@@ -748,6 +850,7 @@ public sealed class PipelineStats
             Array.Clear(_bandTracksFound);
             Array.Clear(_bandChecks);
             Array.Clear(_bandChecksPassed);
+            Array.Clear(_wishMs);
             _gameFrames = 0;
             _trackedFrames = 0;
             _lateFrames = 0;
@@ -779,7 +882,7 @@ public sealed class PipelineStats
             return string.Empty;
         var latencies = counts.LatenciesMs.ToList();
         return string.Create(inv,
-            $"index: updates rejected as older than the stored value: tracking {counts.RejectedBy(PipelineGroup.Tracking)}, stopped {counts.RejectedBy(PipelineGroup.Stopped)}, reads {counts.RejectedBy(PipelineGroup.Reads)}, scan {counts.RejectedBy(PipelineGroup.Scan)}, capture {counts.RejectedBy(PipelineGroup.Capture)}, cache {counts.RejectedBy(PipelineGroup.Cache)}, mining {counts.RejectedBy(PipelineGroup.Mining)}; "
+            $"index: updates rejected as older than the stored value: tracking {counts.RejectedBy(PipelineGroup.Tracking)}, stopped {counts.RejectedBy(PipelineGroup.Stopped)}, reads {counts.RejectedBy(PipelineGroup.Reads)}, scan {counts.RejectedBy(PipelineGroup.Scan)}, capture {counts.RejectedBy(PipelineGroup.Capture)}, cache {counts.RejectedBy(PipelineGroup.Cache)}, mining {counts.RejectedBy(PipelineGroup.Mining)}, assay {counts.RejectedBy(PipelineGroup.Assay)}; "
             + $"requests expired unfulfilled: tracking {counts.ExpiredBy(PipelineGroup.Tracking)}, stopped {counts.ExpiredBy(PipelineGroup.Stopped)}, reads {counts.ExpiredBy(PipelineGroup.Reads)}, scan {counts.ExpiredBy(PipelineGroup.Scan)}; "
             + $"frame to published: average {Average(latencies):0.00} ms, p95 {LiveStats.Percentile95(latencies):0.00} ms over {latencies.Count} frames; "
             + $"{BreakdownText(counts.Breakdown)}");
@@ -800,9 +903,9 @@ public sealed class PipelineStats
         var inv = CultureInfo.InvariantCulture;
         double Share(PipelineGroup g) => CpuShare(_busyMs[(int)g], windowMs);
         var total = Share(PipelineGroup.Capture) + Share(PipelineGroup.Tracking) + Share(PipelineGroup.Index) + Share(PipelineGroup.Stopped) + Share(PipelineGroup.Reads)
-            + Share(PipelineGroup.Scan) + Share(PipelineGroup.Render) + Share(PipelineGroup.Cache) + Share(PipelineGroup.Mining);
+            + Share(PipelineGroup.Scan) + Share(PipelineGroup.Render) + Share(PipelineGroup.Cache) + Share(PipelineGroup.Mining) + Share(PipelineGroup.Assay);
         return string.Create(inv,
-            $"CPU: capture {Share(PipelineGroup.Capture):0.0}%, tracking {Share(PipelineGroup.Tracking):0.0}%, index {Share(PipelineGroup.Index):0.0}%, stopped {Share(PipelineGroup.Stopped):0.0}%, reads {Share(PipelineGroup.Reads):0.0}%, cache {Share(PipelineGroup.Cache):0.0}%, scan {Share(PipelineGroup.Scan):0.0}%, render {Share(PipelineGroup.Render):0.0}%, mining {Share(PipelineGroup.Mining):0.0}%, total {total:0.0}% of one core");
+            $"CPU: capture {Share(PipelineGroup.Capture):0.0}%, tracking {Share(PipelineGroup.Tracking):0.0}%, index {Share(PipelineGroup.Index):0.0}%, stopped {Share(PipelineGroup.Stopped):0.0}%, reads {Share(PipelineGroup.Reads):0.0}%, cache {Share(PipelineGroup.Cache):0.0}%, scan {Share(PipelineGroup.Scan):0.0}%, render {Share(PipelineGroup.Render):0.0}%, mining {Share(PipelineGroup.Mining):0.0}%, assay {Share(PipelineGroup.Assay):0.0}%, total {total:0.0}% of one core");
     }
 
     private static double Max(List<double> values) => values.Count == 0 ? 0.0 : values.Max();

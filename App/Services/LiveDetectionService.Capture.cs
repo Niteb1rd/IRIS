@@ -11,6 +11,7 @@ using Iris.Core.Lookup;
 using Iris.Core.Detection;
 using Iris.Core.Pipeline;
 using Iris.Core.Overlay;
+using Iris.Core.Telemetry;
 using OpenCvSharp;
 
 namespace Iris.App.Services;
@@ -21,8 +22,10 @@ public sealed partial class LiveDetectionService
     {
         RegisterCpu(PipelineGroup.Capture);
         var running = false;
+        var measured = false;
         var released = true;
         var idleSinceMs = 0.0;
+        _wanted = _index.Subscribe(IndexTrigger.PictureWanted);
 
         try
         {
@@ -32,22 +35,29 @@ public sealed partial class LiveDetectionService
                 var gate = _gate;
                 var now = _clock.NowMs;
 
-                if (!gate.Active)
+                var costRun = _overlay.CostRunParts;
+                var wanted = costRun is { } parts ? parts.HasFlag(CostParts.Capture) : _need.Runs(PictureNeeded, now);
+                var over = running && measured != (costRun is not null);
+                if (!gate.Active || !wanted || over)
                 {
+                    if (!gate.Active || costRun is not null)
+                        _need.Forget();
                     if (running)
                     {
                         running = false;
-                        StopRun(now);
+                        StopRun(now, !gate.Active ? "the game is not in front and borderless, or the overlay is disabled" : over || costRun is not null ? "for the cost run" : "nothing reads the game's picture now");
                         idleSinceMs = now;
                         released = false;
                     }
-                    else if (!released && now - idleSinceMs >= _live.IdleReleaseMs)
+                    if (!released && (costRun is not null || now - idleSinceMs >= _live.IdleReleaseMs))
                     {
                         _source?.Release();
                         released = true;
                     }
+                    if (_services.IsOverlayDisabled)
+                        _trace?.Close();
 
-                    _wake.Wait(500);
+                    _wake.Wait(gate.Active ? LiveSettings.CaptureIdlePollMs : 500);
                     continue;
                 }
 
@@ -55,6 +65,7 @@ public sealed partial class LiveDetectionService
                 {
                     StartRun(gate, now);
                     running = true;
+                    measured = costRun is not null;
                     released = false;
                 }
 
@@ -100,6 +111,7 @@ public sealed partial class LiveDetectionService
             _frames.Clear();
             _source?.Dispose();
             _pollWait.Dispose();
+            _wanted.Dispose();
             _source = null;
         }
     }
@@ -118,8 +130,10 @@ public sealed partial class LiveDetectionService
         _counters.Take();
         _intervals.Reset();
         _lastFrameMs = now;
+        _letGo = 0;
         _lastCaptureProblem = null;
         _tooSmallLogged = false;
+        _windowCopyRefusedLogged = false;
         _environment = null;
         _runStartMs = now;
         _anyFrameThisRun = false;
@@ -138,12 +152,12 @@ public sealed partial class LiveDetectionService
 
         Log(string.Format(
             CultureInfo.InvariantCulture,
-            "Live detection started (game window {0:0}x{1:0}; CPU Usage {2}: {3}, at most {4} plate reads per tick, markers tracked on every new frame of the game, brackets drawn at monitor refresh; HDR {5}, DXGI colour space {6})",
+            "Live detection started (game window {0:0}x{1:0}; CPU Usage {2}: {3}, at most {4} plate reads per tick, markers tracked on every new frame of the game{7}, brackets drawn at monitor refresh; HDR {5}, DXGI colour space {6})",
             bounds.Width, bounds.Height, AppSettingsToml.CpuUsageText(_services.Settings.CpuUsage), PipelineRates.Of(Rated(_services.Settings.CpuUsage)).Describe(), _pipe.MaxReadsPerTick,
-            DisplayHdr.Text(colourSpace), colourSpace));
+            DisplayHdr.Text(colourSpace), colourSpace, OnDemand ? "" : ", every frame of the game captured (capture on demand is off)"));
     }
 
-    private void StopRun(double now)
+    private void StopRun(double now, string why)
     {
         _running = false;
         _source?.ReleaseHeldFrame();
@@ -163,7 +177,7 @@ public sealed partial class LiveDetectionService
         if (_services.IsOverlayDisabled)
             _trace?.Close();
         _queue.Submit(new IndexUpdate[] { new ResetUpdate(PipelineGroup.Capture, now, _index.Current.Epoch) });
-        Log(AppVersion.Diagnostics ? "Live detection stopped (the game is not in front and borderless, or the overlay is disabled)" : "Live detection stopped");
+        Log(AppVersion.Diagnostics ? "Live detection stopped (" + why + ")" : "Live detection stopped");
     }
 
     private int Step(CaptureGate gate)
@@ -182,9 +196,13 @@ public sealed partial class LiveDetectionService
         NoteTraceMode();
         NoteCpuUsage();
         var source = EnsureSource();
+        var now = _clock.NowMs;
+        var onDemand = OnDemand;
+        var wish = onDemand ? LookAtDemand(now) : PictureWish.Every;
         var comparing = false;
         if (source is WgcFrameSource wgc)
         {
+            wgc.WantedIntervalMs = onDemand ? _demand.IntervalMs : LiveSettings.CaptureMinUpdateMs;
             wgc.HideBorder = _services.Settings.HideCaptureBorder;
             wgc.UseCopyQueue = _services.Settings.CaptureCopyQueue;
             wgc.EveryFrame = _services.Settings.CaptureEveryFrame;
@@ -194,7 +212,16 @@ public sealed partial class LiveDetectionService
         }
         CollectReadbacks(source);
         var busy = CopiesOnTheirWay || comparing;
-        var arrival = source.AcquireNextFrame(gate.Handle, busy ? 0 : LiveSettings.CaptureAcquireTimeoutMs);
+        var open = wish >= PictureWish.Next || (wish == PictureWish.AtRate && source.ArrivalHandle is null && _demand.WaitMs(now) <= 0.0);
+        if (!open && source.Rests)
+        {
+            UpdateLateNote(now, false);
+            _lastAskMs = double.NaN;
+            WaitForWish(source, busy);
+            return 0;
+        }
+
+        var arrival = source.AcquireNextFrame(gate.Handle, busy || !open ? 0 : LiveSettings.CaptureAcquireTimeoutMs);
         var arrivedAt = _clock.NowMs;
         NoteAsked(arrivedAt);
         switch (arrival.Status)
@@ -203,7 +230,16 @@ public sealed partial class LiveDetectionService
             {
                 _anyFrameThisRun = true;
                 _sourceDelivered = true;
+                Interlocked.Increment(ref _picturesTaken);
                 var frameMs = Math.Max(arrival.FrameMs, _lastFrameMs);
+                if (onDemand && !_demand.Takes(frameMs, arrivedAt))
+                {
+                    source.LetGo();
+                    _letGo++;
+                    UpdateLateNote(arrivedAt, false);
+                    return 0;
+                }
+
                 _lastFrameMs = frameMs;
                 _stats?.AddGameFrame(frameMs);
                 _stats?.AddCaptureDelay(Math.Max(0.0, arrivedAt - frameMs));
@@ -215,11 +251,14 @@ public sealed partial class LiveDetectionService
                 NotePacing(source);
                 if (Trace("cap", "frame") is { } frameLine)
                 {
-                    frameLine.Num("fms", frameMs).Num("raw", arrival.FrameMs).Num("delay", arrivedAt - frameMs);
+                    frameLine.Num("fms", frameMs).Num("raw", arrival.FrameMs).Num("delay", arrivedAt - frameMs).Str("wish", WishText(wish)).Int("stretch", _demand.Stretch);
+                    if (_letGo > 0)
+                        frameLine.Int("letGo", _letGo);
                     if (source is DuplicationFrameSource duplication)
                         frameLine.Num("share", duplication.LastUpdatedShare, 3).Int("skipped", duplication.TakeSkippedUpdates());
                     Emit(frameLine);
                 }
+                _letGo = 0;
                 IssueFrame(frameMs, arrivedAt, width, height);
                 return 0;
             }
@@ -233,7 +272,9 @@ public sealed partial class LiveDetectionService
                     return 0;
                 }
 
-                if (busy)
+                if (!open)
+                    WaitForWish(source, busy);
+                else if (busy)
                     WaitForPictureOrCopies(source);
                 return 0;
 
@@ -258,6 +299,26 @@ public sealed partial class LiveDetectionService
                 return LiveSettings.CaptureUnavailablePauseMs;
         }
     }
+
+    private bool OnDemand => _overlay.CostRunParts is { } cost ? cost.HasFlag(CostParts.OnDemand) : _services.Settings.CaptureOnlyOnDemand;
+
+    private PictureWish LookAtDemand(double now)
+    {
+        var usage = _services.Settings.CpuUsage;
+        var wish = _demand.Look(_index.Current, _intervals, now, _newestSeenRequestId, Rated(usage).StoppedTrackHz, _mining.TrackMaxHz(usage));
+        _stats?.AddWish(wish, now);
+        if (wish < PictureWish.Next)
+            _lateFrames.SkipGap();
+        return wish;
+    }
+
+    private static string WishText(PictureWish wish) => wish switch
+    {
+        PictureWish.Every => "every",
+        PictureWish.Next => "next",
+        PictureWish.AtRate => "rate",
+        _ => "none",
+    };
 
     private IFrameSource EnsureSource()
     {
@@ -366,7 +427,7 @@ public sealed partial class LiveDetectionService
     {
         if (_trace is null)
             return;
-        var mode = _services.Settings.DeveloperTrace;
+        var mode = _overlay.CostRunParts is null ? _services.Settings.DeveloperTrace : TraceMode.Off;
         if (mode == _trace.Mode)
             return;
         if (_trace.IsOpen)
@@ -416,7 +477,7 @@ public sealed partial class LiveDetectionService
                 .Str("version", AppVersion.Text)
                 .Box("window", bounds)
                 .Str("capture", AppSettingsToml.CaptureMethodText(_inUse.Method)).Str("captureWhy", _inUse.ReasonText)
-                .Str("trace", AppSettingsToml.TraceModeText(_trace.Mode))
+                .Str("trace", AppSettingsToml.TraceModeText(_trace.Mode)).Bool("onDemand", OnDemand)
                 .Num("lostAfterMs", _pipe.LostAfterMs).Num("maxLookAheadMs", _pipe.MaxLookAheadMs).Num("missCost", _pipe.MissCost)
                 .Str("hdr", DisplayHdr.Text(colourSpace)).Int("colourSpace", colourSpace)
                 .Text();
@@ -424,7 +485,7 @@ public sealed partial class LiveDetectionService
         }
 
         if (Trace("cap", "run_start") is { } line)
-            Emit(RatesLine(line.Box("window", bounds), _services.Settings.CpuUsage).Str("capture", AppSettingsToml.CaptureMethodText(_inUse.Method)).Str("captureWhy", _inUse.ReasonText).Str("trace", AppSettingsToml.TraceModeText(_trace.Mode)).Str("wall", DateTimeOffset.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture))
+            Emit(RatesLine(line.Box("window", bounds), _services.Settings.CpuUsage).Str("capture", AppSettingsToml.CaptureMethodText(_inUse.Method)).Str("captureWhy", _inUse.ReasonText).Str("trace", AppSettingsToml.TraceModeText(_trace.Mode)).Bool("onDemand", OnDemand).Str("wall", DateTimeOffset.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture))
                 .Str("hdr", DisplayHdr.Text(colourSpace)).Int("colourSpace", colourSpace));
     }
 

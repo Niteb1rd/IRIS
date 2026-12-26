@@ -26,8 +26,6 @@ public sealed record NameplateDetectorSettings
 
     public int MaxNameLength { get; init; } = 64;
 
-    public double StackTintTolerance { get; init; } = 0.10;
-
     public const int EvidenceMaxKeys = 16;
 
     public const double EvidenceLlrClip = 4.0;
@@ -47,8 +45,6 @@ public sealed record NameplateDetectorSettings
             return "ReferenceHeight must be positive.";
         if (MinNameLength < 1 || MaxNameLength < MinNameLength)
             return "The name length limits are not usable.";
-        if (!(StackTintTolerance >= 0))
-            return "StackTintTolerance must not be negative.";
         return null;
     }
 }

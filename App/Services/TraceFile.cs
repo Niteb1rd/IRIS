@@ -12,6 +12,8 @@ namespace Iris.App.Services;
 internal sealed class TraceFile : ITraceSink, IDisposable
 {
     public const long MaxBytes = 300L * 1024 * 1024;
+
+    public const int MaxParts = 4;
     private const int MaxQueued = 200_000;
 
     private readonly string _folder;
@@ -27,7 +29,11 @@ internal sealed class TraceFile : ITraceSink, IDisposable
     private int _mode;
 
     private StreamWriter? _writer;
+    private string _path = string.Empty;
+    private string _header = string.Empty;
+    private int _part;
     private long _bytes;
+    private long _fullBytes;
     private bool _capped;
 
     public TraceFile(string folder, Action<string> log)
@@ -77,9 +83,13 @@ internal sealed class TraceFile : ITraceSink, IDisposable
                 var path = Path.Combine(_folder, name);
                 for (var n = 2; File.Exists(path); n++)
                     path = Path.Combine(_folder, Path.GetFileNameWithoutExtension(name) + "-" + n + ".jsonl");
-                _writer = new StreamWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16), new UTF8Encoding(false), 1 << 16);
+                _writer = NewFile(path);
                 FileName = Path.GetFileName(path);
+                _path = path;
+                _header = header;
+                _part = 1;
                 _bytes = 0;
+                _fullBytes = 0;
                 _capped = false;
                 Interlocked.Exchange(ref _dropped, 0);
                 _queue.Enqueue(header);
@@ -127,7 +137,7 @@ internal sealed class TraceFile : ITraceSink, IDisposable
             }
 
             _writer = null;
-            _log("Developer trace ended: " + FileName + " (" + (_bytes / 1024) + " KB" + (Interlocked.Read(ref _dropped) > 0 ? ", " + Interlocked.Read(ref _dropped) + " lines dropped" : string.Empty) + ")");
+            _log("Developer trace ended: " + Path.GetFileName(_path) + " (" + ((_fullBytes + _bytes) / 1024) + " KB" + (_part > 1 ? " in " + _part + " files" : string.Empty) + (Interlocked.Read(ref _dropped) > 0 ? ", " + Interlocked.Read(ref _dropped) + " lines dropped" : string.Empty) + ")");
         }
     }
 
@@ -154,23 +164,18 @@ internal sealed class TraceFile : ITraceSink, IDisposable
 
     private void Drain()
     {
-        var writer = _writer;
         while (_queue.TryDequeue(out var line))
         {
             Interlocked.Decrement(ref _queued);
-            if (writer is null || _capped)
+            if (_writer is null || _capped)
                 continue;
             try
             {
-                writer.Write(line);
-                writer.Write('\n');
+                _writer.Write(line);
+                _writer.Write('\n');
                 _bytes += line.Length + 1;
                 if (_bytes > MaxBytes)
-                {
-                    _capped = true;
-                    writer.Write("{\"ev\":\"cap\",\"bytes\":" + _bytes.ToString(CultureInfo.InvariantCulture) + "}\n");
-                    _log("Developer trace reached " + (MaxBytes / (1024 * 1024)) + " MB and stops writing until the next overlay session: " + FileName);
-                }
+                    FileFull(_writer);
             }
             catch (IOException ex)
             {
@@ -181,10 +186,58 @@ internal sealed class TraceFile : ITraceSink, IDisposable
 
         try
         {
-            writer?.Flush();
+            _writer?.Flush();
         }
         catch (IOException)
         {
         }
+    }
+
+    private static StreamWriter NewFile(string path) =>
+        new(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16), new UTF8Encoding(false), 1 << 16);
+
+    private void FileFull(StreamWriter full)
+    {
+        var bytes = _bytes.ToString(CultureInfo.InvariantCulture);
+        if (_part >= MaxParts)
+        {
+            _capped = true;
+            full.Write("{\"ev\":\"cap\",\"bytes\":" + bytes + "}\n");
+            _log("Developer trace reached " + (MaxParts * MaxBytes / (1024 * 1024)) + " MB in " + MaxParts + " files and stops writing until the next overlay session: " + FileName);
+            return;
+        }
+
+        var part = _part + 1;
+        var path = Path.Combine(_folder, Path.GetFileNameWithoutExtension(_path) + "-part" + part + ".jsonl");
+        StreamWriter next;
+        try
+        {
+            next = NewFile(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _capped = true;
+            _log("Developer trace stopped (its next file could not be made: " + ex.Message + ")");
+            return;
+        }
+
+        _writer = next;
+        _part = part;
+        _fullBytes += _bytes;
+        FileName = Path.GetFileName(path);
+        try
+        {
+            full.Write("{\"ev\":\"next\",\"bytes\":" + bytes + ",\"file\":\"" + FileName + "\"}\n");
+            full.Dispose();
+        }
+        catch (IOException)
+        {
+        }
+
+        var header = _header[..^1] + ",\"part\":" + part + "}";
+        next.Write(header);
+        next.Write('\n');
+        _bytes = header.Length + 1;
+        _log("Developer trace goes on in " + FileName);
     }
 }

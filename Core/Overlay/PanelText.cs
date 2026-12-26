@@ -12,15 +12,13 @@ public static class PanelText
 {
     public const string NotesPrefix = "Notes: ";
 
-    public static string NotesLine(string note, int charsPerLine)
-    {
-        var text = NotesPrefix + note.Trim();
-        return text.Length <= charsPerLine ? text : text.Substring(0, Math.Max(NotesPrefix.Length, charsPerLine - 2)) + "..";
-    }
+    public const double NotesLabelWidth = 2.8;
+
+    public static string NotesLine(string note, double lineWidth) => NotesPrefix + TextCut.ToWidth(note.Trim(), lineWidth - NotesLabelWidth, OverlayTextWidth.Of);
 
     public const int MaxLines = 2;
-    public const int NameMaxLength = 20;
-    public const int NameCutLength = 18;
+
+    public const int NameMinLength = 20;
     public const string NameCut = "..";
     public const string Prefix = "Orgs: ";
 
@@ -31,8 +29,9 @@ public static class PanelText
     public const string RedactedText = "REDACTED";
     private const string Etc = ", etc.";
     private const string Separator = ", ";
+    private const double LeastNameWidth = 2.5;
 
-    public static IReadOnlyList<string> Lines(PanelOrgs orgs, OrgDisplay display, bool mainOrgOnly, int charsPerLine)
+    public static IReadOnlyList<string> Lines(PanelOrgs orgs, OrgDisplay display, bool mainOrgOnly, double lineWidth)
     {
         if (orgs.Orgs is null)
             return new[] { NotLookedUpText };
@@ -40,10 +39,12 @@ public static class PanelText
             return new[] { NoneFoundText };
 
         var items = Items(orgs.Orgs, orgs.Match, display, mainOrgOnly);
-        var perLine = Math.Max(Prefix.Length + 2, charsPerLine);
-        return Wrap(items.Select(i => i.Full).ToList(), perLine, 0)
-               ?? Wrap(items.Select(i => i.Capped).ToList(), perLine, 0)
-               ?? WithEtc(items.Select(i => i.Capped).ToList(), perLine);
+        for (var shown = items.Count; shown >= 1; shown--)
+            if (Fit(items.GetRange(0, shown), shown < items.Count ? Etc : "", lineWidth) is { } lines)
+                return lines;
+
+        var tail = items.Count > 1 ? Etc : "";
+        return new[] { Prefix + TextCut.ToWidth(items[0].Text(NameMinLength), lineWidth - OverlayTextWidth.Of(Prefix + tail), OverlayTextWidth.Of) + tail };
     }
 
     public static string CleanName(string? name)
@@ -80,7 +81,10 @@ public static class PanelText
         return sb.ToString();
     }
 
-    private readonly record struct Item(string Full, string Capped);
+    private readonly record struct Item(string Name, string Mark)
+    {
+        public string Text(int letters) => (Name.Length > letters ? Name[..(letters - NameCut.Length)].TrimEnd() + NameCut : Name) + Mark;
+    }
 
     private static List<Item> Items(IReadOnlyList<OrgMembership> orgs, ColorMatch? match, OrgDisplay display, bool mainOrgOnly)
     {
@@ -113,14 +117,12 @@ public static class PanelText
         var items = new List<Item>(shown.Count);
         foreach (var o in shown)
         {
-            var label = Label(o, display);
             var mark = markMain && o.IsMain && !o.IsRedacted ? "*" : "";
-            var suffix = match is { Kind: MatchKind.OrgAttribute, DecidingOrgSid: { } dsid, DecidingAttribute: { } attr }
-                         && o.Sid is not null && string.Equals(o.Sid, dsid, StringComparison.OrdinalIgnoreCase)
+            var attribute = match is { Kind: MatchKind.OrgAttribute, DecidingOrgSid: { } dsid, DecidingAttribute: { } attr }
+                            && o.Sid is not null && string.Equals(o.Sid, dsid, StringComparison.OrdinalIgnoreCase)
                 ? $" ({attr})"
                 : "";
-            var capped = label.Length > NameMaxLength ? label[..NameCutLength] + NameCut : label;
-            items.Add(new Item(label + mark + suffix, capped + mark + suffix));
+            items.Add(new Item(Label(o, display), mark + attribute));
         }
 
         return items;
@@ -146,55 +148,70 @@ public static class PanelText
         return -1;
     }
 
-    private static List<string>? Wrap(IReadOnlyList<string> items, int perLine, int reserve)
+    private static List<string>? Fit(List<Item> items, string tail, double lineWidth)
     {
-        var lines = new List<string>(MaxLines);
-        var current = new StringBuilder(Prefix);
-        var first = true;
-        foreach (var item in items)
+        var first = items[0];
+        var room = lineWidth - OverlayTextWidth.Of(Prefix + first.Mark + (items.Count > 1 ? "," : tail));
+        if (OverlayTextWidth.Of((first with { Mark = "" }).Text(NameMinLength)) > room)
         {
-            if (first)
-            {
-                if (current.Length + item.Length > perLine)
-                    return null;
-                current.Append(item);
-                first = false;
-                continue;
-            }
-
-            if (current.Length + Separator.Length + item.Length <= perLine)
-            {
-                current.Append(Separator).Append(item);
-                continue;
-            }
-
-            if (lines.Count + 1 >= MaxLines || current.Length + 1 > perLine || item.Length > perLine)
+            if (room < LeastNameWidth)
                 return null;
-            current.Append(',');
-            lines.Add(current.ToString());
-            current.Clear().Append(item);
+            items[0] = first with { Name = TextCut.ToWidth(first.Name, room, OverlayTextWidth.Of) };
         }
 
-        if (current.Length + reserve > perLine)
+        var longest = items.Max(item => item.Name.Length);
+        if (Wrap(items, longest, tail, lineWidth) is { } whole)
+            return whole;
+        if (Wrap(items, NameMinLength, tail, lineWidth) is not { } best)
             return null;
-        lines.Add(current.ToString());
-        return lines;
+        int least = NameMinLength, most = longest - 1;
+        while (least < most)
+        {
+            var letters = (least + most + 1) / 2;
+            if (Wrap(items, letters, tail, lineWidth) is { } lines)
+                (best, least) = (lines, letters);
+            else
+                most = letters - 1;
+        }
+
+        return best;
     }
 
-    private static IReadOnlyList<string> WithEtc(List<string> items, int perLine)
+    private static List<string>? Wrap(List<Item> items, int letters, string tail, double lineWidth)
     {
-        for (var k = items.Count - 1; k >= 1; k--)
+        var lines = new List<string>(MaxLines);
+        var line = new StringBuilder(Prefix);
+        var width = OverlayTextWidth.Of(Prefix);
+        for (var i = 0; i < items.Count; i++)
         {
-            if (Wrap(items.Take(k).ToList(), perLine, Etc.Length) is { } lines)
+            var text = items[i].Text(letters);
+            var textWidth = OverlayTextWidth.Of(text);
+            var joined = OverlayTextWidth.Of(Separator) + textWidth;
+            if (i > 0 && width + joined + OverlayTextWidth.Of(i < items.Count - 1 ? "," : tail) <= lineWidth)
             {
-                lines[^1] += Etc;
-                return lines;
+                line.Append(Separator).Append(text);
+                width += joined;
+                continue;
             }
+
+            if (i > 0)
+            {
+                if (lines.Count + 1 >= MaxLines || width + OverlayTextWidth.Of(",") > lineWidth)
+                    return null;
+                lines.Add(line.Append(',').ToString());
+                line.Clear();
+                width = 0.0;
+            }
+
+            if (width + textWidth > lineWidth)
+                return null;
+            line.Append(text);
+            width += textWidth;
         }
 
-        var tail = items.Count > 1 ? Etc : "";
-        var room = Math.Max(1, perLine - Prefix.Length - tail.Length);
-        var text = items[0].Length <= room ? items[0] : items[0][..Math.Max(1, room - NameCut.Length)] + NameCut;
-        return new[] { Prefix + text + tail };
+        if (width + OverlayTextWidth.Of(tail) > lineWidth)
+            return null;
+        lines.Add(line.Append(tail).ToString());
+        return lines;
     }
 }

@@ -22,6 +22,18 @@ public sealed record PipelineSettings
 
     public int StopReads { get; init; } = 3;
 
+    public int LabelReads { get; init; } = 2;
+
+    public double LabelRowsApartMs { get; init; } = 150.0;
+
+    public double LabelOneRowApartMs { get; init; } = 60.0;
+
+    public double LabelWithinMs { get; init; } = 30_000.0;
+
+    public double LabelHoldMs { get; init; } = 3000.0;
+
+    public int WrappedRowLetters { get; init; } = 17;
+
     public double ConfirmedReadHz { get; init; } = 4.0;
 
     public double DisputedReadHz { get; init; } = 12.0;
@@ -342,6 +354,12 @@ public sealed record PipelineSettings
 
     public int ScanReadWaitMs { get; init; } = 500;
 
+    public int AssayWindowMisses { get; init; } = 3;
+
+    public double AssayWindowFirstRetryMs { get; init; } = 1_000.0;
+
+    public double AssayWindowRetryMs { get; init; } = 10_000.0;
+
     public string? Validate()
     {
         if (!(ScanHz > 0 && PlateHz >= ScanHz))
@@ -351,6 +369,8 @@ public sealed record PipelineSettings
         if (!(ConfirmedReadHz > 0 && DisputedReadHz >= ConfirmedReadHz && DisputedReadHz <= PlateHz) || !(UnsureLetterMarginNats >= 0)
             || !(StrongLetterMarginNats > 0) || StrongDisproofLetters < 1 || !(DisputeEndMs > 0))
             return "The identity reads need 0 < ConfirmedReadHz <= DisputedReadHz <= PlateHz, a margin of at least 0, a strong-read margin above 0 and at least 1 strong letter and a dispute end above 0.";
+        if (LabelReads < 1 || WrappedRowLetters < 1 || !(LabelHoldMs >= 0) || !(LabelOneRowApartMs >= 0) || !(LabelRowsApartMs >= LabelOneRowApartMs) || !(LabelWithinMs > LabelRowsApartMs))
+            return "The label rule needs LabelReads and WrappedRowLetters of at least 1, no negative LabelHoldMs and 0 <= LabelOneRowApartMs <= LabelRowsApartMs < LabelWithinMs.";
         if (ConfirmSpanMs < 0 || StableWidthLines < 0 || !(StoppedTrackHz > 0))
             return "ConfirmSpanMs and StableWidthLines must not be negative and StoppedTrackHz must be above 0.";
         if (!(LostAfterMs >= 0 && MaxPatchPixels >= 1 && MaxTickPixels >= 1 && MaxPatchWindowShare > 0 && MaxPatchWindowShare <= 1))

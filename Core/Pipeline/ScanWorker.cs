@@ -7,7 +7,7 @@ namespace Iris.Core.Pipeline;
 
 public sealed partial class ScanWorker : IDisposable
 {
-    private sealed record PendingTick(long Tag, bool Paused = false, PixelRect? Scan = null, PixelRect? Mining = null);
+    private sealed record PendingTick(long Tag, bool Paused = false, PixelRect? Scan = null, PixelRect? Mining = null, bool Window = false);
 
     private PipelineSettings _settings;
     private readonly PipelineStats? _stats;
@@ -50,6 +50,28 @@ public sealed partial class ScanWorker : IDisposable
 
     public bool NamesEnabled { get; set; } = true;
 
+    public AssayInbox? Assay { get; set; }
+
+    public bool AssayEnabled { get; set; }
+
+    private int _windowMisses;
+    private double _windowWaitMs;
+    private double _windowRetryMs = double.NegativeInfinity;
+    private bool _windowFaultLogged;
+
+    private void WindowMissed(double nowMs)
+    {
+        if (++_windowMisses < _settings.AssayWindowMisses)
+            return;
+        _windowWaitMs = _windowWaitMs <= 0 ? _settings.AssayWindowFirstRetryMs : Math.Min(2.0 * _windowWaitMs, _settings.AssayWindowRetryMs);
+        _windowRetryMs = nowMs + _windowWaitMs;
+        if (_windowFaultLogged || _windowWaitMs < _settings.AssayWindowRetryMs)
+            return;
+        _windowFaultLogged = true;
+        Faults.Write(_wall.UtcNow, string.Create(CultureInfo.InvariantCulture,
+            $"Scan panel: IRIS gets no picture of the whole game window; it asks for one every {_settings.AssayWindowRetryMs / 1000.0:0} s, and the name scan goes on with its own area meanwhile"));
+    }
+
     public bool Accepts(CapturedFrame frame)
     {
         if (_pending is not { } pending)
@@ -67,11 +89,13 @@ public sealed partial class ScanWorker : IDisposable
         _predict = _settings.Adapt(snapshot.NominalFrameIntervalMs);
         if (_pending is not null)
             _stats?.AddSkipped(PipelineGroup.Scan);
+        if (_pending is { Window: true })
+            WindowMissed(nowMs);
         _tick++;
         var width = env.WindowWidth;
         var height = env.WindowHeight;
         var madeFrom = snapshot.NewFrameMs;
-        var target = double.IsFinite(madeFrom) ? madeFrom + snapshot.NominalFrameIntervalMs : nowMs;
+        var target = snapshot.NextFrameMs(nowMs);
         var expires = nowMs + RegionPlanner.OneTimeExpiryMs(_settings.ScanRequestMs, snapshot.NominalFrameIntervalMs, _settings);
         var epoch = snapshot.Epoch;
         var updates = new List<IndexUpdate>();
@@ -83,7 +107,8 @@ public sealed partial class ScanWorker : IDisposable
             _stats?.AddScanPaused();
         var scanArea = paused || !NamesEnabled ? (PixelRect?)null : area;
         var miningArea = MiningSearchArea(snapshot, env);
-        if (Union(scanArea, miningArea) is { } copied)
+        var window = AssayEnabled && Assay is not null && width > 0 && height > 0 && (_windowMisses < _settings.AssayWindowMisses || nowMs >= _windowRetryMs);
+        if ((window ? new PixelRect(0, 0, width, height) : Union(scanArea, miningArea)) is { } copied)
             updates.Add(new RequestUpdate(
                 PipelineGroup.Scan, madeFrom, epoch, 0, new RequestSpec(PipelineGroup.Scan, RequestKind.ScanArea, copied, _tick, madeFrom, nowMs, expires, true)));
         foreach (var marker in snapshot.Markers)
@@ -102,7 +127,7 @@ public sealed partial class ScanWorker : IDisposable
                 new RequestSpec(PipelineGroup.Scan, RequestKind.CheckCrop, RegionPlanner.ToPixelRect(crop), _tick, madeFrom, nowMs, expires, true)));
         }
 
-        _pending = updates.OfType<RequestUpdate>().Any() ? new PendingTick(_tick, paused, scanArea, miningArea) : null;
+        _pending = updates.OfType<RequestUpdate>().Any() ? new PendingTick(_tick, paused, scanArea, miningArea, window) : null;
         UpdateTiming.Send(_sink, updates, _clock, workStartMs, snapshot.NewFrameMs);
     }
 
@@ -221,10 +246,22 @@ public sealed partial class ScanWorker : IDisposable
             copied = null;
         }
 
+        if (pending.Window)
+        {
+            if (copied is null)
+                WindowMissed(_clock.NowMs);
+            else
+                (_windowMisses, _windowWaitMs) = (0, 0);
+        }
+
+        if (copied is not null && pending.Window && Assay is { } inbox && AssayEnabled
+            && copied.Region == new OpenCvSharp.Rect(0, 0, env.WindowWidth, env.WindowHeight) && inbox.Wants(frameMs) && !inbox.Offer(frame, copied, epoch))
+            _stats?.AddAssayPassedOver();
+
         var scan = copied is null || pending.Scan is not { } scanArea ? null
-            : pending.Mining is null ? copied : copied.Part(RegionPlanner.ToWindowRect(scanArea, env.WindowWidth, env.WindowHeight));
+            : pending.Mining is null && !pending.Window ? copied : copied.Part(RegionPlanner.ToWindowRect(scanArea, env.WindowWidth, env.WindowHeight));
         var mining = copied is null || pending.Mining is not { } miningArea ? null
-            : pending.Scan is null ? copied : copied.Part(RegionPlanner.ToWindowRect(miningArea, env.WindowWidth, env.WindowHeight));
+            : pending.Scan is null && !pending.Window ? copied : copied.Part(RegionPlanner.ToWindowRect(miningArea, env.WindowWidth, env.WindowHeight));
         double busyFromMs;
         try
         {
@@ -302,6 +339,8 @@ public sealed partial class ScanWorker : IDisposable
             return;
         _epoch = snapshot.Epoch;
         _pending = null;
+        (_windowMisses, _windowWaitMs) = (0, 0);
+        _windowRetryMs = double.NegativeInfinity;
         _fails.Clear();
         _lost.Clear();
         _seenConfirmed.Clear();

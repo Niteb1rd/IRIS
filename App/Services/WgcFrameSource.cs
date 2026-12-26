@@ -33,6 +33,8 @@ public sealed partial class WgcFrameSource : IFrameSource
     private bool _copyQueueOn;
     private bool _copyQueueWanted;
     private bool _everyFrameWanted;
+    private double _askedIntervalMs;
+    private bool _intervalRefused;
     private readonly AutoResetEvent _arrived = new(false);
     private Vd.ID3D11Device? _device;
     private Vd.ID3D11DeviceContext? _context;
@@ -50,6 +52,7 @@ public sealed partial class WgcFrameSource : IFrameSource
     private int _heldOffsetY;
     private long _retryAtTick;
     private long _lastFrameTick;
+    private bool _gaveFrames;
     private long _lastCallTick;
     private string? _lastProblem;
     private bool _borderless;
@@ -60,6 +63,8 @@ public sealed partial class WgcFrameSource : IFrameSource
     public bool UseCopyQueue { get; set; }
 
     public bool EveryFrame { get; set; }
+
+    public double WantedIntervalMs { get; set; } = LiveSettings.CaptureMinUpdateMs;
 
     public bool MarkCheck { get; set; }
 
@@ -80,6 +85,10 @@ public sealed partial class WgcFrameSource : IFrameSource
     private int PoolBufferCount => _copyQueueOn ? CopyQueuePoolBuffers : PoolBuffers;
 
     public string Name => "window capture";
+
+    public bool Rests => false;
+
+    public void LetGo() => ReleaseHeldFrame();
 
     public FrameArrival AcquireNextFrame(IntPtr hwnd, int timeoutMs)
     {
@@ -125,6 +134,7 @@ public sealed partial class WgcFrameSource : IFrameSource
 
         try
         {
+            ApplyInterval();
             return Acquire(tick, timeoutMs);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -178,7 +188,7 @@ public sealed partial class WgcFrameSource : IFrameSource
                 if (left < 0 || top < 0 || left + region.Width > width || top + region.Height > height)
                 {
                     ReleaseHeldFrame();
-                    return CopyIssue.Unavailable($"a capture region is not inside the captured game window ({width}x{height}, client area at {_heldOffsetX},{_heldOffsetY})");
+                    return CopyIssue.Outside($"a capture region is not inside the captured game window ({width}x{height}, client area at {_heldOffsetX},{_heldOffsetY})");
                 }
 
                 inTexture.Add(new Rect(left, top, region.Width, region.Height));
@@ -313,6 +323,7 @@ public sealed partial class WgcFrameSource : IFrameSource
         _readback?.Dispose();
         _readback = null;
         _copyQueue?.Dispose();
+        var leftMark = _copyQueue?.LeftMark ?? false;
         _copyQueue = null;
         if (CopyQueueReadback.Abandoned)
             s_copyQueueBroken = true;
@@ -336,15 +347,23 @@ public sealed partial class WgcFrameSource : IFrameSource
 
         TryDispose(session);
         TryDispose(pool);
-        TryDispose(_winrtDevice);
+        var device = new IDisposable?[] { _winrtDevice, _context, _device };
         _winrtDevice = null;
-        TryDispose(_context);
         _context = null;
-        TryDispose(_device);
         _device = null;
+        if (leftMark)
+            ThreadPool.QueueUserWorkItem(_ => ReleaseAll(device));
+        else
+            ReleaseAll(device);
         _hwnd = IntPtr.Zero;
         _itemClosed = false;
         _arrived.Reset();
+    }
+
+    private static void ReleaseAll(IDisposable?[] objects)
+    {
+        foreach (var item in objects)
+            TryDispose(item);
     }
 
     public void Dispose()

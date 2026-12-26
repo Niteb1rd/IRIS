@@ -101,7 +101,7 @@ public static class PanelLayout
 
         var entriesTop = messageTop;
 
-        var perLine = CharsPerLine(panelWidth - corner - 2 * paddingX, fontSize);
+        var lineWidth = LineWidth(panelWidth - corner - 2 * paddingX, fontSize);
         var orgLines = new IReadOnlyList<string>[entries.Count];
         var tops = new double[entries.Count + 1];
         tops[0] = entriesTop;
@@ -114,9 +114,9 @@ public static class PanelLayout
                 continue;
             }
 
-            orgLines[i] = PanelText.Lines(entries[i].Orgs, settings.PanelOrgDisplay, settings.PanelMainOrgOnly, perLine);
+            orgLines[i] = PanelText.Lines(entries[i].Orgs, settings.PanelOrgDisplay, settings.PanelMainOrgOnly, lineWidth);
             if (entries[i].Note is { Length: > 0 } entryNote)
-                orgLines[i] = orgLines[i].Append(PanelText.NotesLine(entryNote, perLine)).ToList();
+                orgLines[i] = orgLines[i].Append(PanelText.NotesLine(entryNote, lineWidth)).ToList();
             tops[i + 1] = tops[i] + EntryHeight(orgLines[i].Count, lineHeight, paddingY) + gap;
         }
 
@@ -162,13 +162,13 @@ public static class PanelLayout
         return new PanelLayoutResult(slots, moreText, moreRect, fontSize, lineHeight, paddingX, paddingY, corner, messages, frame, pad, corner) { Header = headerRect };
     }
 
-    public static int CharsPerLine(double width, double fontSize) => Math.Max(8, (int)Math.Floor(width / (fontSize * NoteCharWidth)));
+    public static double LineWidth(double widthPx, double fontSize) => Math.Max(0.0, widthPx - 1.0) / fontSize;
 
     private static double EntryHeight(int orgLines, double lineHeight, double paddingY) => (1 + orgLines) * lineHeight + 2 * paddingY;
 
     public static IReadOnlyList<string> WrapNote(string text, double width, double fontSize)
     {
-        var perLine = CharsPerLine(width, fontSize);
+        var perLine = Math.Max(8, (int)Math.Floor(width / (fontSize * NoteCharWidth)));
         var lines = new List<string>();
         var current = string.Empty;
         foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))

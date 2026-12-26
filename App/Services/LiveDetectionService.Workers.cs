@@ -1,17 +1,20 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows.Threading;
 using Iris.Core;
+using Iris.Core.Assay;
 using Iris.Core.Config;
 using Iris.Core.Lookup;
 using Iris.Core.Detection;
 using Iris.Core.Mining;
 using Iris.Core.Pipeline;
 using Iris.Core.Overlay;
+using Iris.Core.Telemetry;
 using OpenCvSharp;
 
 namespace Iris.App.Services;
@@ -70,8 +73,8 @@ public sealed partial class LiveDetectionService
         var settings = _services.Settings;
         var model = IndexModel.ModelAt(snapshot, at, _pipe, _live, _lastShown, settings.TrackingLossDisplaySeconds * 1000.0,
             diagnostic: _services.IsDiagnosticViewOn, brackets: !settings.NameBracketsDisabled, panel: !settings.InfoPanelDisabled);
-        _services.Notifications.Feed(model.Brackets, snapshot.Mining, at);
-        var stalled = at - _lastIndexPublishMs > IndexModel.FreshnessLimitMs(snapshot, _pipe);
+        _services.Notifications.Feed(model.Brackets, snapshot.Mining, snapshot.Assay, at);
+        var stalled = at - _lastIndexPublishMs > IndexModel.FreshnessLimitMs(snapshot, _pipe) && (model.Brackets.Count > 0 || model.Mining is not null);
         _lastIndexPublishMs = at;
         var last = _lastShown;
         _lastShown = model;
@@ -397,6 +400,7 @@ public sealed partial class LiveDetectionService
                 if (!Ready(out var env))
                 {
                     rate.Reset();
+                    _tracedSeatMode = null;
                     subscription.Wait(LiveSettings.WorkerIdleWaitMs);
                     return;
                 }
@@ -407,7 +411,7 @@ public sealed partial class LiveDetectionService
                     worker = new ScanWorker(Rated(usage), _queue, _clock, _stats, DiagnosticLog, _services.Clock)
                     {
                         Trace = _trace, Mining = miningReader, MiningTables = _miningTables, MiningLocked = OnMiningLocked,
-                        Finder = finder, BirthCrops = finder is null ? null : _birthCrops, FaultLog = _services.Log,
+                        Finder = finder, BirthCrops = finder is null ? null : _birthCrops, FaultLog = _services.Log, Assay = _assayInbox,
                     };
                     if (AppVersion.Diagnostics)
                     {
@@ -442,7 +446,9 @@ public sealed partial class LiveDetectionService
 
                 var now = _clock.NowMs;
                 var settings = _services.Settings;
-                worker.MiningEnabled = MiningEnabled;
+                worker.MiningEnabled = SignalEnabled;
+                worker.AssayEnabled = AssayEnabled;
+                TraceSeatMode(worker.MiningEnabled, worker.AssayEnabled);
                 worker.GameFovDegrees = _overlay.GameFovDegrees;
                 worker.NamesEnabled = !settings.NameTrackingDisabled;
                 worker.MiningBoundary = (settings.MiningBoundaryTopPx, settings.MiningBoundaryBottomPx, settings.MiningBoundaryWidthPx);
@@ -474,6 +480,78 @@ public sealed partial class LiveDetectionService
     }
 
     private bool MiningEnabled => !_services.IsOverlayDisabled && !_services.Settings.MiningDisabled;
+
+    private bool SignalEnabled => MiningEnabled && MiningGate.Signal(_services.LatestTelemetry());
+
+    private bool AssayEnabled =>
+        MiningEnabled && !_assayFailed && _services.SoundSettings.HearsQualityRule(_services.Settings.SoundVolumePercent) && MiningGate.ScanPanel(_services.LatestTelemetry());
+
+    private bool PictureNeeded => !_services.Settings.NameTrackingDisabled || SignalEnabled || AssayEnabled;
+
+    private (OperatorMode? Mode, bool Signal, bool Panel)? _tracedSeatMode;
+
+    private void TraceSeatMode(bool signal, bool panel)
+    {
+        (OperatorMode? Mode, bool Signal, bool Panel) now = (_services.LatestTelemetry()?.OperatorMode, signal, panel);
+        if (_tracedSeatMode == now || Trace("scn", "mode") is not { } line)
+            return;
+        _tracedSeatMode = now;
+        Emit(line.Str("seat", now.Mode?.ToString()).Bool("signal", signal).Bool("panel", panel));
+    }
+
+    private volatile bool _assayFailed;
+
+    private void AssayLoop()
+    {
+        AssayWorker? worker = null;
+        try
+        {
+            RunWorker("assay", PipelineGroup.Assay, () =>
+            {
+                var running = Ready(out _);
+                if (!running || !AssayEnabled)
+                {
+                    if (worker is null)
+                        _assayInbox.Clear();
+                    else if (running)
+                        worker.Idle(_index.Current.Epoch);
+                    else
+                        worker.Rest();
+                    _stop.Token.WaitHandle.WaitOne(LiveSettings.WorkerIdleWaitMs);
+                    return;
+                }
+
+                if (worker is null)
+                {
+                    try
+                    {
+                        worker = new AssayWorker(ShippedModels.LoadAssayChain(), _assayInbox, _queue, _clock, _stats) { Trace = _trace, Counted = OnAssayCounted };
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        _assayFailed = true;
+                        Log("Scan panel: off, its networks could not be loaded (" + ex.GetType().Name + ": " + ex.Message + ")");
+                        return;
+                    }
+
+                    if (AppVersion.Diagnostics)
+                        worker.KeepPanel = KeepAssayPanel;
+                }
+
+                worker.Step(LiveSettings.WorkerIdleWaitMs);
+            });
+        }
+        finally
+        {
+            worker?.Dispose();
+        }
+    }
+
+    private void OnAssayCounted(AssayState state)
+    {
+        _services.Milestones.ScanPanelRead(state.Quality);
+        DiagnosticLog?.Write(_services.Clock.UtcNow, string.Create(CultureInfo.InvariantCulture, $"Scan panel: highest quality {state.Quality}"));
+    }
 
     private static (int TopPx, int BottomPx, int WidthPx) DefaultMiningBoundary()
     {
@@ -520,7 +598,7 @@ public sealed partial class LiveDetectionService
                 worker.GameFovDegrees = _overlay.GameFovDegrees;
                 var now = _clock.NowMs;
                 if (rate.TryTick(now, out _))
-                    worker.Prepare(_index.Current, env, now, MiningEnabled);
+                    worker.Prepare(_index.Current, env, now, SignalEnabled);
                 if (worker.HasPending && _frames.TakeNewest() is { } frame)
                 {
                     try

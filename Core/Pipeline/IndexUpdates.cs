@@ -41,6 +41,8 @@ public enum IndexTrigger
     NewFrame = 1,
     NameConfirmed = 2,
     SettingsChanged = 4,
+
+    PictureWanted = 8,
 }
 
 public sealed record RequestSpec(
@@ -71,6 +73,14 @@ public static class CaptureRule
             if (frameMs <= request.ExpiresAtMs && (!request.OneTime || request.Id > newestSeenRequestId))
                 chosen.Add(request);
         return chosen;
+    }
+
+    public static bool HasUnseen(IReadOnlyList<CaptureRequest> requests, double nowMs, long newestSeenRequestId)
+    {
+        foreach (var request in requests)
+            if (request.OneTime && request.Id > newestSeenRequestId && nowMs <= request.ExpiresAtMs)
+                return true;
+        return false;
     }
 
     public static long NewestId(IReadOnlyList<CaptureRequest> requests)
@@ -135,7 +145,7 @@ public sealed record ConfirmUpdate(PipelineGroup Group, double FrameMs, int Epoc
 public sealed record RemeasureUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, string Name, PixelRect NameRel, PixelRect PlateRel)
     : IndexUpdate(Group, FrameMs, Epoch);
 
-public sealed record UnconfirmUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id) : IndexUpdate(Group, FrameMs, Epoch);
+public sealed record UnconfirmUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id, bool Forget = false) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record AgreedUpdate(PipelineGroup Group, double FrameMs, int Epoch, int Id) : IndexUpdate(Group, FrameMs, Epoch);
 
@@ -162,6 +172,8 @@ public sealed record LateNoteUpdate(PipelineGroup Group, double FrameMs, int Epo
 public sealed record BlankNoteUpdate(PipelineGroup Group, double FrameMs, int Epoch, bool Active) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record MiningUpdate(PipelineGroup Group, double FrameMs, int Epoch, Iris.Core.Mining.MiningState? State) : IndexUpdate(Group, FrameMs, Epoch);
+
+public sealed record AssayUpdate(PipelineGroup Group, double FrameMs, int Epoch, Iris.Core.Assay.AssayState? State) : IndexUpdate(Group, FrameMs, Epoch);
 
 public sealed record ResetUpdate(PipelineGroup Group, double FrameMs, int Epoch) : IndexUpdate(Group, FrameMs, Epoch);
 

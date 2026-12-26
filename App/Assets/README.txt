@@ -26,7 +26,7 @@ IRIS.exe is not code-signed, so Windows SmartScreen may show "Windows protected 
 
 ## How it works
 
-IRIS only reads the picture of the Star Citizen window, like recording software. It never reads game memory, injects code or sends input to the game.
+IRIS only reads the picture of the Star Citizen window, like recording software. It never reads game memory, injects code or sends input to the game. It reads values Star Citizen offers to other programs via Telemetry. This feature defaults off, and can be turned on in Settings.
 
 IRIS picks how it captures the game. On Windows 11 24H2 or later it uses Windows Graphics Capture, which gets every frame of the game. On older Windows it uses Desktop Duplication, unless "Show overlay in screenshots and recordings" is on. That option needs Windows Graphics Capture, which older Windows limits to about 50 frames a second, and on Windows 10 a yellow border shows around the game.
 
@@ -44,7 +44,7 @@ Interactive Overlay > Settings > CPU Usage: Normal (default), High or Ultra. Hig
 ## Sound page
 
 - Sound Volume: Global sets the volume of every IRIS sound.
-- Name Brackets: rules that play a sound notification for players. Mining Signal: rules that play a sound when a signal of an ore is found. Each has its own Sound Notification Cooldown (1-999 seconds).
+- Name Brackets: rules that play a sound notification for players. Mining Signal: rules that play a sound when a signal of an ore is found, or when ore scan is above a quality threshold you set. Each has its own Sound Notification Cooldown (1-999 seconds).
 - Sounds: the built-in sounds.
 - Your Sounds: + Sound adds a WAV file of up to 5 seconds.
 
@@ -70,6 +70,7 @@ Change them in the Interactive Overlay's Settings page or in the tray Settings w
 - In scan mode, IRIS finds the signal inside the Mining Tracking Boundary, reads its number and shows the matching resource (for example "Riccite 2x") in a label under the signal. The label follows the signal as you turn, stays where it is when the number can't be read, and disappears 1 second after the last number.
 - The tray Settings window (Settings tab) has Edit Mining Signals Data, which opens Config\mining.txt to change the look-up table; delete that file to go back to defaults.
 - A signal above the table maximum shows "Multiple" or "Ore/Multiple".
+- With an Ore Quality sound rule, IRIS also reads the quality numbers of the SCAN RESULTS mining panel. The font is small so a low FOV in graphics settings is recommended for an accurate read.
 - Mining Tracking can be turned off in the Interactive Overlay's Settings page.
 
 ## Network
@@ -78,8 +79,11 @@ Change them in the Interactive Overlay's Settings page or in the tray Settings w
 - Your hosted config URL, only if you set one (a public website: IP addresses and local network names are refused).
 - Update check (can turn off): api.github.com.
 - Update download (if you accept): github.com, *.githubusercontent.com.
+- Star Citizen's telemetry service on your own PC (127.0.0.1), only if you turn Telemetry on: reads game session values such as FPS and ping.
 
 Nothing else is sent anywhere.
+
+Support and privacy questions: Discord (link at the top).
 
 ## Updating
 

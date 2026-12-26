@@ -27,9 +27,6 @@ public sealed record PlateColorSettings
 
 public static class PlateColors
 {
-    public static bool SameTint((double B, double G, double R) a, (double B, double G, double R) b, double tolerance) =>
-        Math.Abs(a.B - b.B) <= tolerance && Math.Abs(a.G - b.G) <= tolerance && Math.Abs(a.R - b.R) <= tolerance;
-
     public static PlateColor Classify(double hue, double saturation, PlateColorSettings? settings = null)
     {
         var p = settings ?? PlateColorSettings.Default;

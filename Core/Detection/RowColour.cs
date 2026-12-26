@@ -12,8 +12,6 @@ public static class RowColour
 
     public const int MinRingPixels = 10;
 
-    public const double TintShare = 0.5;
-
     public static PlateColorSettings Thresholds { get; } = new()
     {
         WhiteSaturation = 0.15, GreenSaturation = 0.25, GreenHueFrom = 80.0, GreenHueTo = 165.0, RedHueFrom = 330.0, RedHueTo = 20.0,
@@ -25,31 +23,6 @@ public static class RowColour
             return null;
         var (hue, saturation) = HueSaturation(text.B, text.G, text.R);
         return PlateColors.Classify(hue, saturation, Thresholds);
-    }
-
-    public static (double B, double G, double R)? Tint(Mat image, Rect box)
-    {
-        if (Pixels(image, Clip(image, box)) is not { Length: > 0 } px)
-            return null;
-        var largest = new int[256];
-        foreach (var p in px)
-            largest[Largest(p)]++;
-        var cut = At(largest, Math.Min(px.Length - 1, (int)(px.Length * (1.0 - TintShare))));
-        var (hb, hg, hr) = (new int[256], new int[256], new int[256]);
-        var count = 0;
-        foreach (var p in px)
-        {
-            if (Largest(p) < cut)
-                continue;
-            hb[p.Item0]++;
-            hg[p.Item1]++;
-            hr[p.Item2]++;
-            count++;
-        }
-
-        double b = Median(hb, count), g = Median(hg, count), r = Median(hr, count);
-        var mx = Math.Max(b, Math.Max(g, r));
-        return mx <= 0 ? null : (b / mx, g / mx, r / mx);
     }
 
     private static (double B, double G, double R)? TextBgr(Mat image, Rect box, double lineHeight)
@@ -120,8 +93,6 @@ public static class RowColour
             hue = 60.0 * ((r - g) / (mx - mn)) + 240.0;
         return (hue, saturation);
     }
-
-    private static int Largest(Vec3b p) => Math.Max(p.Item0, Math.Max(p.Item1, p.Item2));
 
     private static Rect Clip(Mat image, Rect box)
     {

@@ -172,7 +172,7 @@ public sealed class ReadsWorker
         rereads.UnionWith(waitingFirst);
         selected.AddRange(rereads);
         var madeFrom = snapshot.NewFrameMs;
-        var target = double.IsFinite(madeFrom) ? madeFrom + snapshot.NominalFrameIntervalMs : nowMs;
+        var target = snapshot.NextFrameMs(nowMs);
         var readExpiryMs = RegionPlanner.OneTimeExpiryMs(_settings.ReadRequestMs, snapshot.NominalFrameIntervalMs, _settings);
         foreach (var id in selected)
         {
@@ -342,10 +342,11 @@ public sealed class ReadsWorker
             _stats?.AddBandRead(PlateBackground.BandOf(bg), result.Class == ObservationClass.Name);
         if (onPixel)
             _stats?.AddPixelDistance(px.Distance.Verdict);
+        _stats?.AddLabelSign(result.Label);
         var nameBox = result.Rows is { Count: > 0 } rows ? rows[^1] : (PixelRect?)null;
         var observation = new ReadObservation(
             frameMs, frame.Sequence, result.Class, result.Name, result.O0 ?? Array.Empty<Detection.O0Glyph>(),
-            nameBox?.Width ?? 0.0, result.Color, nameBox, result.Reason, item.LineHeight);
+            nameBox?.Width ?? 0.0, result.Color, nameBox, result.Reason, item.LineHeight, result.Label, px.Rows);
         var counts = state.Recent.Count == 0 || state.Recent[^1].Frame != frame.Sequence;
         var ignoredBefore = state.IgnoredReads;
         var outcome = _policy.Apply(state, observation, tick, _memory);
@@ -371,6 +372,9 @@ public sealed class ReadsWorker
                 if (px.FinderRow is { } finderRow)
                     traced.Box("fRow", finderRow);
             }
+            TraceLabel(traced, state, result);
+            if (outcome.HeldBack)
+                traced.Bool("heldBack", true);
             if (progress is not null)
                 traced.Str("shown", progress.Letters).Int("agree", progress.Agreeing);
             if (result.Anchor is { } anchor)
@@ -394,13 +398,21 @@ public sealed class ReadsWorker
             return;
         }
 
-        if (outcome.Event == PolicyEvent.Stopped && state.IgnoredReads < _settings.IgnoredReadsLimit)
+        if (!KeepsCrops(state))
             DropKept(state.Id);
+
+        if (outcome.HeldBack && !state.HeldBack)
+        {
+            state.HeldBack = true;
+            _stats?.AddLabelHeld();
+        }
 
         if (outcome.Event == PolicyEvent.Stopped)
         {
             updates.Add(new StatusUpdate(PipelineGroup.Reads, frameMs, _epoch, state.Id, PlateStatus.Stopped));
             _stats?.AddStopped();
+            if (state.LabelReads >= _settings.LabelReads)
+                _stats?.AddLabelStopped(named: false);
         }
         else if (outcome.Event == PolicyEvent.Confirmed && result.Anchor is { } anchor && result.Rows is { Count: > 0 } nameRows)
         {
@@ -444,7 +456,7 @@ public sealed class ReadsWorker
 
         return new ReadProgress(
             ReadProgress.Mark(result.Name, result.LetterMargins, _settings.UnsureLetterMarginNats), outcome.Kind, string.IsNullOrEmpty(result.Reason) ? null : result.Reason,
-            agreeing, _settings.ConfirmReads, ignored);
+            agreeing, _settings.ConfirmReads, ignored, outcome.HeldBack);
     }
 
     private void Confirm(PlateState state, string name, ReadItem item, PixelRect anchor, IReadOnlyList<PixelRect> rows, double frameMs, List<IndexUpdate> updates)
@@ -489,14 +501,14 @@ public sealed class ReadsWorker
     {
         state.LastReadMs = frameMs;
         var onPixel = pixelHeight > 0 && Pixel is not null;
+        var px = PixelReadTrace.None;
         ReadResult result;
         if (onPixel)
         {
             try
             {
-                result = Pixel!.ReadIdentityByFinder(item, marker, NameplateDetectorSettings.Default.MinNameLength, state.NameRows, pixelHeight, _settings,
-                    out var finderMs, out var readerMs);
-                _stats?.AddIdentityPixelRead(finderMs + readerMs);
+                result = Pixel!.ReadIdentityByFinder(item, marker, NameplateDetectorSettings.Default.MinNameLength, state.NameRows, pixelHeight, _settings, out px);
+                _stats?.AddIdentityPixelRead(px.FinderMs + px.ReaderMs);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -510,8 +522,16 @@ public sealed class ReadsWorker
             result = new ReadResult(ObservationClass.Unclear, PixelReadPath.Failed);
         }
 
-        if (_settings.ReadBacked && BackRead(state, marker, result, frameMs, updates))
+        state.Note(result.Label, frameMs, px.Rows, _settings);
+        _stats?.AddLabelSign(result.Label);
+        if (_settings.ReadBacked && BackRead(state, marker, result, px, frameMs, updates))
             return;
+        if (state.LabelReads >= _settings.LabelReads)
+        {
+            TakeNameOff(state, marker, frameMs, updates);
+            return;
+        }
+
         FollowOffsets(state, item, marker, result, frameMs, updates);
         if (result.Class == ObservationClass.Name && !(result.MinLetterMargin >= _settings.PixelNameMinMarginNats))
             result = result with { Class = ObservationClass.Unclear, Reason = PixelReadPath.LowMargin };
@@ -552,6 +572,28 @@ public sealed class ReadsWorker
             Math.Max(Math.Max(Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y)), Math.Max(Math.Abs(a.Width - b.Width), Math.Abs(a.Height - b.Height)));
     }
 
+    private void TakeNameOff(PlateState state, MarkerRecord marker, double frameMs, List<IndexUpdate> updates)
+    {
+        _log.Write(_wall.UtcNow, $"Label: {marker.Name} was the last row of a label, not a player");
+        var label = state.BackToReading(frameMs);
+        label.Status = PlateStatus.Stopped;
+        _states[state.Id] = label;
+        updates.Add(new UnconfirmUpdate(PipelineGroup.Reads, frameMs, _epoch, state.Id, Forget: true));
+        updates.Add(new StatusUpdate(PipelineGroup.Reads, frameMs, _epoch, state.Id, PlateStatus.Stopped));
+        if (PublishProgress)
+            updates.Add(new ProgressUpdate(PipelineGroup.Reads, frameMs, _epoch, state.Id, new ReadProgress(null, ReadKind.Unclear, PixelReadPath.MultiWord, 0, _settings.ConfirmReads)));
+        _stats?.AddStopped();
+        _stats?.AddLabelStopped(named: true);
+    }
+
+    private static void TraceLabel(TraceLine traced, PlateState state, ReadResult result)
+    {
+        if (result.Label != LabelSign.None)
+            traced.Str("label", result.Label.ToString());
+        if (state.LabelReads > 0)
+            traced.Int("labelReads", state.LabelReads);
+    }
+
     private bool TakeBack(PlateState state, MarkerRecord marker, ReadResult result, double frameMs, List<IndexUpdate> updates)
     {
         if (_snapshot is not { } snapshot || result.Name is not { Length: > 0 } text || !(result.MinLetterMargin >= _settings.PixelNameMinMarginNats)
@@ -583,7 +625,7 @@ public sealed class ReadsWorker
         return true;
     }
 
-    private bool BackRead(PlateState state, MarkerRecord marker, ReadResult result, double frameMs, List<IndexUpdate> updates)
+    private bool BackRead(PlateState state, MarkerRecord marker, ReadResult result, PixelReadTrace px, double frameMs, List<IndexUpdate> updates)
     {
         var cut = _settings.PixelNameMinMarginNats;
         var agrees = PixelReadPath.Agrees(marker, result) && result.MinLetterMargin >= cut;
@@ -607,18 +649,19 @@ public sealed class ReadsWorker
 
         _stats?.AddBackRead(agrees, waiting);
         if (Trace.Line(_clock.NowMs, "rd", "back") is { } traced)
-            Trace!.Write(traced.Num("fms", frameMs).Int("mid", state.Id).Str("confirmed", marker.Name).Str("class", result.Class.ToString()).Str("name", result.Name)
-                .Str("reason", result.Reason).Num("margin", result.MinLetterMargin, 2).Bool("agrees", agrees).Bool("waiting", waiting)
-                .Int("run", state.DisagreeRun).Bool("vote", contradicts).Text());
-        if (agrees || state.DisagreeRun < _settings.ReadBackedDisagreeReads)
-            return false;
-        _states[state.Id] = new PlateState(state.Id, state.BornMs)
         {
-            EverNamed = true,
-            ReadsTotal = state.ReadsTotal,
-            IgnoredReads = state.IgnoredReads,
-            LastReadMs = frameMs,
-        };
+            traced.Num("fms", frameMs).Int("mid", state.Id).Str("confirmed", marker.Name).Str("class", result.Class.ToString()).Str("name", result.Name)
+                .Str("reason", result.Reason).Num("margin", result.MinLetterMargin, 2).Bool("agrees", agrees).Bool("waiting", waiting)
+                .Int("run", state.DisagreeRun).Bool("vote", contradicts).Int("fRows", px.Rows);
+            if (px.Rows > 1)
+                traced.Str("pxText", px.Text);
+            TraceLabel(traced, state, result);
+            Trace!.Write(traced.Text());
+        }
+
+        if (agrees || state.DisagreeRun < _settings.ReadBackedDisagreeReads || state.LabelReads >= _settings.LabelReads)
+            return false;
+        _states[state.Id] = state.BackToReading(frameMs);
         updates.Add(new UnconfirmUpdate(PipelineGroup.Reads, frameMs, _epoch, state.Id));
         _stats?.AddBackUnconfirmed();
         return true;
@@ -644,13 +687,7 @@ public sealed class ReadsWorker
         if (!disproved)
             return;
         _log.Write(_wall.UtcNow, $"Identity: {marker.Name} disproved by one strong read ({strong} strong letters), read as {result.Name} on its plate");
-        _states[state.Id] = new PlateState(state.Id, state.BornMs)
-        {
-            EverNamed = true,
-            ReadsTotal = state.ReadsTotal,
-            IgnoredReads = state.IgnoredReads,
-            LastReadMs = frameMs,
-        };
+        _states[state.Id] = state.BackToReading(frameMs);
         updates.Add(new UnconfirmUpdate(PipelineGroup.Reads, frameMs, _epoch, state.Id));
         _stats?.AddIdentityDisproved();
     }
@@ -692,12 +729,7 @@ public sealed class ReadsWorker
             var known = _states.TryGetValue(marker.Id, out var state);
             if (known && state!.Status == PlateStatus.Stopped)
                 continue;
-            _states[marker.Id] = new PlateState(marker.Id, known ? state!.BornMs : stamp)
-            {
-                EverNamed = true,
-                ReadsTotal = known ? state!.ReadsTotal : 0,
-                IgnoredReads = known ? state!.IgnoredReads : 0,
-            };
+            _states[marker.Id] = known ? state!.BackToReading(double.NegativeInfinity) : new PlateState(marker.Id, stamp) { EverNamed = true };
             updates.Add(new UnconfirmUpdate(PipelineGroup.Reads, stamp, epoch, marker.Id));
         }
     }
@@ -743,12 +775,14 @@ public sealed class ReadsWorker
         list.Add(new KeptRead(item.Crop.Image.Clone(), text, result.Name is { Length: > 0 } ? result.Name : null, item.Crop.Origin, frame.WindowWidth, frame.WindowHeight));
     }
 
+    private bool KeepsCrops(PlateState state) =>
+        state.Status != PlateStatus.Stopped || state.IgnoredReads >= _settings.IgnoredReadsLimit || (state.EverNamed && state.LabelReads >= _settings.LabelReads);
+
     private void FlushKept(int id)
     {
         if (!_kept.Remove(id, out var list))
             return;
-        var handOver = list.Count > 0
-                       && (!_states.TryGetValue(id, out var state) || state.Status != PlateStatus.Stopped || state.IgnoredReads >= _settings.IgnoredReadsLimit);
+        var handOver = list.Count > 0 && (!_states.TryGetValue(id, out var state) || KeepsCrops(state));
         if (handOver && list.Exists(kept => kept.Name is { } name && IsUnknown(name, _settings.UnknownReadDistance)))
         {
             handOver = _unknownCropsHanded < _settings.ReadCropsUnknownPerRun;

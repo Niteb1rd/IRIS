@@ -27,11 +27,11 @@ public sealed partial class InteractiveWindow
     private Border? _searchHost;
     private Popup? _searchPopup;
 
-    partial void AddExtraRowLines(RosterEntry entry, StackPanel lines, double font, int charsPerLine)
+    partial void AddExtraRowLines(RosterEntry entry, StackPanel lines, double font, double lineWidth)
     {
         if (_host.NoteFor(entry.Handle) is not { Length: > 0 } note)
             return;
-        var line = PanelText.NotesLine(note, charsPerLine);
+        var line = PanelText.NotesLine(note, lineWidth);
         var row = new DockPanel { LastChildFill = true };
         var label = Text(PanelText.NotesPrefix.TrimEnd().TrimEnd(':').ToUpperInvariant() + " ", font * 0.8, AccentBrush);
         label.VerticalAlignment = VerticalAlignment.Center;
@@ -53,8 +53,8 @@ public sealed partial class InteractiveWindow
         if (place.IsEmpty)
             return;
         bool samePlayer = _view is not null && string.Equals(_view.Handle, view.Handle, StringComparison.OrdinalIgnoreCase);
-        if (!samePlayer && _page != IoPage.Dossier)
-            ShowPage(IoPage.Dossier);
+        if (!samePlayer && _shownPage is not null)
+            SwitchTo(null);
         var search = _searchHost?.Child as TextBox;
         var searchFocused = search is { IsKeyboardFocusWithin: true };
         var searchCaret = search?.CaretIndex ?? 0;
@@ -118,7 +118,7 @@ public sealed partial class InteractiveWindow
         Canvas.SetTop(framed, DossierHostTop(place.Top / Scale));
         _dossierHost.Children.Add(framed);
         _dossier = framed;
-        framed.Visibility = _page == IoPage.Dossier ? Visibility.Visible : Visibility.Collapsed;
+        framed.Visibility = _shownPage is null ? Visibility.Visible : Visibility.Collapsed;
         AnimateDossier(framed, samePlayer);
         RepaintRows();
         if (searchFocused && search is not null && ReferenceEquals(_searchHost?.Child, search))
@@ -229,7 +229,7 @@ public sealed partial class InteractiveWindow
         framed.Height = (place.Bottom - place.Top) / Scale;
         Canvas.SetLeft(framed, DossierHostLeft(place.Left / Scale));
         Canvas.SetTop(framed, DossierHostTop(place.Top / Scale));
-        framed.Visibility = _page == IoPage.Dossier ? Visibility.Visible : Visibility.Collapsed;
+        framed.Visibility = _shownPage is null ? Visibility.Visible : Visibility.Collapsed;
         _dossierHost.Children.Add(framed);
         _dossier = framed;
     }

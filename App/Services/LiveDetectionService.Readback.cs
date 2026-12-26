@@ -23,7 +23,8 @@ public sealed partial class LiveDetectionService
         List<Mat> PatchBuffers,
         long[] RequestIds,
         ReadbackTicket Patches,
-        ReadbackTicket Scan);
+        ReadbackTicket Scan,
+        int Stretch);
 
     private sealed record ScanInFlight(CapturedFrame Frame, ReadbackTicket Ticket, double PublishedAt, long Sequence);
 
@@ -68,6 +69,8 @@ public sealed partial class LiveDetectionService
                     continue;
                 if (request.Kind == RequestKind.ScanArea)
                 {
+                    if (request.Id == _refusedWindowRequestId)
+                        continue;
                     if (!scanSlot)
                     {
                         skippedScan = true;
@@ -94,14 +97,27 @@ public sealed partial class LiveDetectionService
                 ? new CopyIssue(GrabStatus.Ok, null, default, default, 0.0)
                 : source.IssueHeldFrameCopies(requests.Select(r => r.Window).ToList(), firstIsScan);
             if (requests.Count == 0)
-                source.ReleaseHeldFrame();
+                source.LetGo();
             if (requests.Count > 0)
                 issued = issue;
             if (issue.Status == GrabStatus.Unavailable)
             {
                 issued = null;
                 _stats?.AddUnavailable();
-                NoteCaptureProblem(source, issue.Message);
+                if (issue.RegionOutside && firstIsScan && requests[0].Window == new Rect(0, 0, width, height) && AssayEnabled)
+                {
+                    _refusedWindowRequestId = requests[0].Request.Id;
+                    if (!_windowCopyRefusedLogged)
+                    {
+                        _windowCopyRefusedLogged = true;
+                        Log("Live detection: " + source.Name + " cannot copy the whole game window (" + issue.Message + "); the scan panel is not read while that lasts");
+                    }
+                }
+                else
+                {
+                    NoteCaptureProblem(source, issue.Message);
+                }
+
                 return;
             }
 
@@ -120,7 +136,8 @@ public sealed partial class LiveDetectionService
                 frame.MarkScanPending();
             _newestSeenRequestId = Math.Max(_newestSeenRequestId, CaptureRule.NewestId(snapshot.Requests));
             var inFlight = new FrameInFlight(frame, frameMs, arrivedAt, issuedAt, issue.IssueMs, snapshot.Epoch, requests, patchBuffers, frame.RequestIds.ToArray(),
-                issue.Patches, firstIsScan ? issue.Scan : default);
+                issue.Patches, firstIsScan ? issue.Scan : default, _demand.Stretch);
+            _demand.Took(frameMs);
             queued = true;
             if (requests.Count == 0 && _framesInFlight.Count == 0)
                 Publish(inFlight, 0.0, ReadbackInfo.None);
@@ -196,6 +213,7 @@ public sealed partial class LiveDetectionService
             var scan = _scansInFlight[i];
             var started = Stopwatch.GetTimestamp();
             string? problem = null;
+            var early = false;
             var state = ReadbackState.Lost;
             try
             {
@@ -204,7 +222,10 @@ public sealed partial class LiveDetectionService
                 {
                     state = source.ReadInto(scan.Ticket, new[] { scan.Frame.ScanBuffer }, true, out problem);
                     if (state == ReadbackState.Done)
+                    {
+                        early = source.LastRead.Early;
                         CheckBlankPicture(scan.Frame);
+                    }
                 }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -228,7 +249,7 @@ public sealed partial class LiveDetectionService
             else if (problem is not null)
                 NoteCaptureProblem(source, problem);
 
-            FinishScan(scan, state == ReadbackState.Done, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            FinishScan(scan, state == ReadbackState.Done, Stopwatch.GetElapsedTime(started).TotalMilliseconds, early);
         }
     }
 
@@ -241,17 +262,17 @@ public sealed partial class LiveDetectionService
         frame.MarkPublished(publishedAt);
         var sequence = _frames.Publish(frame);
         TracePublish(sequence, inFlight, publishedAt, readMs, read);
-        _intervals.Add(inFlight.FrameMs);
+        _intervals.Add(inFlight.FrameMs, inFlight.Stretch);
         _queue.Submit(new IndexUpdate[] { new NewFrameUpdate(PipelineGroup.Capture, inFlight.FrameMs, inFlight.Epoch, inFlight.ArrivedAt, _intervals.MedianMs, inFlight.RequestIds) });
         if (!inFlight.Scan.IsNone)
             _scansInFlight.Add(new ScanInFlight(frame, inFlight.Scan, publishedAt, sequence));
     }
 
-    private void FinishScan(ScanInFlight scan, bool ok, double readMs)
+    private void FinishScan(ScanInFlight scan, bool ok, double readMs, bool early)
     {
         var afterMs = _clock.NowMs - scan.PublishedAt;
         if (Trace("cap", "scan_read") is { } readLine)
-            Emit(readLine.Int("seq", scan.Sequence).Num("fms", scan.Frame.FrameMs).Bool("ok", ok).Num("ms", readMs).Num("afterMs", afterMs));
+            Emit(readLine.Int("seq", scan.Sequence).Num("fms", scan.Frame.FrameMs).Bool("ok", ok).Num("ms", readMs).Num("afterMs", afterMs).Bool("early", early));
         scan.Frame.CompleteScan(ok);
         scan.Frame.Release();
         if (ok)
@@ -298,6 +319,16 @@ public sealed partial class LiveDetectionService
         }
         else
             _pollWait.Wait(LiveSettings.ReadbackPollMs, arrival, done);
+    }
+
+    private void WaitForWish(IFrameSource source, bool busy)
+    {
+        var arrival = source.ArrivalHandle;
+        var done = busy ? source.CompletionHandle : null;
+        var ms = busy ? LiveSettings.ReadbackPollMs
+            : arrival is not null ? LiveSettings.CaptureAcquireTimeoutMs
+            : Math.Clamp(_demand.WaitMs(_clock.NowMs), LiveSettings.ReadbackPollMs, LiveSettings.CaptureAcquireTimeoutMs);
+        _pollWait.Wait(ms, arrival, done, _wanted?.Handle);
     }
 
     private void NoteCaptureProblem(IFrameSource source, string? problem)

@@ -3,6 +3,17 @@ using Iris.Core.Overlay;
 
 namespace Iris.Core.Pipeline;
 
+public enum LabelSign
+{
+    None,
+
+    OneRow,
+
+    Rows,
+
+    RowAbove,
+}
+
 public sealed record ReadResult(
     ObservationClass Class,
     string Reason,
@@ -14,5 +25,7 @@ public sealed record ReadResult(
     double MinLetterMargin = double.NaN,
     IReadOnlyList<double>? LetterMargins = null)
 {
+    public LabelSign Label { get; init; } = LabelSign.None;
+
     public const string NoDistanceLine = "nodist";
 }

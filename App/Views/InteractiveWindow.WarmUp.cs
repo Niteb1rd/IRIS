@@ -6,6 +6,7 @@ using Iris.App.Services;
 using Iris.Core.Config;
 using Iris.Core.Overlay;
 using Iris.Core.Pipeline;
+using Iris.Core.Telemetry;
 
 namespace Iris.App.Views;
 
@@ -26,10 +27,11 @@ public sealed partial class InteractiveWindow
             window.BuildContent();
             window.ShowDossier(new DossierView("WARM_UP_A", "Warm Up", "n/a", identity, orgs.Orgs!, Loading: false, NoteText: string.Empty));
             window.LayOutForWarmUp();
-            window.ShowPage(IoPage.Settings);
-            window.LayOutForWarmUp();
-            window.ShowPage(IoPage.Sound);
-            window.LayOutForWarmUp();
+            foreach (var page in window.Pages)
+            {
+                window.SwitchTo(page);
+                window.LayOutForWarmUp();
+            }
             window.StartEditor(EditKind.InfoPanel);
             window.LayOutForWarmUp();
             window.CancelEditor();
@@ -100,6 +102,14 @@ public sealed partial class InteractiveWindow
         public string? AddUserSound(string path) => null;
 
         public bool RemoveUserSound(UserSound sound) => false;
+
+        public TelemetryView TelemetryView => TelemetryView.Defaults;
+
+        public bool ChangeTelemetryView(Func<TelemetryView, TelemetryView> change) => false;
+
+        public TelemetrySnapshot? Telemetry => null;
+
+        public TelemetryState TelemetryState => TelemetryState.Off;
 
         public IReadOnlyList<string> MiningOres() => Array.Empty<string>();
     }

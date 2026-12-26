@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Iris.Core.Detection;
 using Iris.Core.Overlay;
 using OpenCvSharp;
@@ -34,6 +35,8 @@ public sealed class PixelReadPath : IDisposable
     public const string LowMargin = "lowmargin";
     public const string NoRead = "noread";
     public const string MultiWord = "multiword";
+
+    public const string NotOneName = "notonename";
 
     public const string NoPixelDistance = "nopxdist";
 
@@ -94,75 +97,115 @@ public sealed class PixelReadPath : IDisposable
         if (plate.Rows < 1 || plate.RowEdges is not { Length: > 0 } edges || !(edges[0].Right > edges[0].Left) || !double.IsFinite(edges[0].Cap))
             return new ReadResult(ObservationClass.Unclear, NoRows);
         var lowest = edges[0];
-        var finderRow = new PixelRect(lowest.Left, lowest.Cap, lowest.Right - lowest.Left + 1, unit);
         var distanceRight = double.IsFinite(plate.DistRight) && plate.DistRight > plate.X ? plate.DistRight : plate.X + plate.W;
-        trace = trace with { FinderRow = finderRow };
+        trace = trace with { FinderRow = RowBox(lowest, unit) };
 
         var distance = DistanceAt(image, origin, new PixelRect(plate.X, plate.Y, distanceRight - plate.X, plate.H), unit, settings);
         trace = trace with { Distance = distance };
         if (!distance.Pass)
             return new ReadResult(ObservationClass.Unclear, NoPixelDistance);
         var anchor = new PixelRect(plate.X, plate.Y, plate.W, plate.H);
-        started = Stopwatch.GetTimestamp();
-        var letters = _reader.ReadLetters(image, lowest.Left - origin.X, lowest.Right - origin.X, lowest.Cap - origin.Y, unit);
-
-        trace = trace with { ReaderMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds };
-        if (letters is null || letters.Text.Length == 0)
-            return new ReadResult(ObservationClass.Unclear, NoRead, Anchor: anchor);
-        trace = trace with { Text = letters.Text, LogP = letters.LogP, Margin = letters.MinMargin };
-        if (!(letters.MinMargin >= settings.PixelNameMinMarginNats))
-            return new ReadResult(ObservationClass.Unclear, LowMargin, Anchor: anchor);
-
-        var upper = new List<FinderRow>();
-        if (plate.Rows > 1)
+        var cut = settings.PixelNameMinMarginNats;
+        var read = ReadRows(image, origin, unit, plate, cut, out var readerMs);
+        var sign = SignOf(read, plate.Rows, settings);
+        trace = trace with { ReaderMs = readerMs, Text = TextOf(read), LogP = read[0].Letters?.LogP ?? double.NaN, Margin = MarginOf(read) };
+        if (sign == LabelSign.Rows)
+            return new ReadResult(ObservationClass.Unclear, MultiWord, Anchor: anchor) { Label = sign };
+        foreach (var row in read)
         {
-            var nameTint = RowColour.Tint(image, CropBox(lowest, origin, unit));
-            for (var k = 1; k < plate.Rows; k++)
-            {
-                if (k >= edges.Length || !(edges[k].Right > edges[k].Left) || !double.IsFinite(edges[k].Cap))
-                    return new ReadResult(ObservationClass.Unclear, MultiRow, Anchor: anchor);
-                if (nameTint is { } tint && RowColour.Tint(image, CropBox(edges[k], origin, unit)) is { } rowTint
-                    && !PlateColors.SameTint(tint, rowTint, NameplateDetectorSettings.Default.StackTintTolerance))
-                    break;
-                upper.Add(edges[k]);
-            }
+            if (row.Sure(cut))
+                continue;
+            var why = row.Edge is null ? MultiRow : row.Letters is { Text.Length: > 0 } ? LowMargin : NoRead;
+            return new ReadResult(ObservationClass.Unclear, why, Anchor: anchor) { Label = sign };
         }
 
-        var text = letters.Text;
-        var o0 = new List<O0Glyph>(letters.O0);
-        var margins = new List<double>(letters.Margins);
+        if (sign == LabelSign.RowAbove)
+            return new ReadResult(ObservationClass.Unclear, NotOneName, Anchor: anchor) { Label = sign };
+
+        var joined = new StringBuilder();
+        var o0 = new List<O0Glyph>();
+        var margins = new List<double>();
         var rows = new List<PixelRect>();
-        foreach (var edge in upper)
+        for (var k = read.Count - 1; k >= 0; k--)
         {
-            started = Stopwatch.GetTimestamp();
-            var above = _reader.ReadLetters(image, edge.Left - origin.X, edge.Right - origin.X, edge.Cap - origin.Y, unit);
-            trace = trace with { ReaderMs = trace.ReaderMs + Stopwatch.GetElapsedTime(started).TotalMilliseconds };
-            if (above is null || above.Text.Length == 0 || !(above.MinMargin >= settings.PixelNameMinMarginNats))
-            {
-                trace = trace with { Margin = Math.Min(trace.Margin, above?.MinMargin ?? double.NaN) };
-                return new ReadResult(ObservationClass.Unclear, LowMargin, Anchor: anchor);
-            }
-
-            if (above.Text.Contains(' '))
-            {
-                trace = trace with { Text = above.Text + "/" + text };
-                return new ReadResult(ObservationClass.Unclear, MultiWord, Anchor: anchor);
-            }
-
-            o0 = above.O0.Concat(o0.Select(g => g with { Index = g.Index + above.Text.Length })).ToList();
-            margins.InsertRange(0, above.Margins);
-            text = above.Text + text;
-            rows.Insert(0, new PixelRect(edge.Left, edge.Cap, edge.Right - edge.Left + 1, unit));
+            var letters = read[k].Letters!;
+            foreach (var glyph in letters.O0)
+                o0.Add(glyph with { Index = glyph.Index + joined.Length });
+            joined.Append(letters.Text);
+            margins.AddRange(letters.Margins);
+            rows.Add(RowBox(read[k].Edge!.Value, unit));
         }
 
-        trace = trace with { Text = text, Margin = margins.Count == 0 ? double.NaN : margins.Min() };
+        var text = joined.ToString();
+        trace = trace with { Text = text };
         var names = NameplateDetectorSettings.Default;
         if (NameRules.Pixel(text, names.MinNameLength, names.MaxNameLength) is { } shape)
-            return shape with { Anchor = anchor };
+        {
+            return read.Count > 1 && shape.Class == ObservationClass.Stop
+                ? new ReadResult(ObservationClass.Unclear, NotOneName, Anchor: anchor) { Label = LabelSign.RowAbove }
+                : shape with { Anchor = anchor, Label = sign };
+        }
+
         var colour = RowColour.Classify(image, CropBox(lowest, origin, unit), item.LineHeight) ?? PlateColor.White;
-        rows.Add(finderRow);
         return new ReadResult(ObservationClass.Name, string.Empty, text, o0, anchor, rows, colour, margins.Min(), margins);
     }
+
+    private readonly record struct RowRead(FinderRow? Edge, PixelLetters? Letters)
+    {
+        public bool Sure(double cut) => Letters is { Text.Length: > 0 } letters && letters.MinMargin >= cut;
+
+        public bool TwoWords(double cut)
+        {
+            if (Letters is not { } letters || DistanceFormat.IsDistancePart(letters.Text))
+                return false;
+            for (var i = 1; i < letters.Text.Length - 1 && i < letters.Margins.Count; i++)
+            {
+                if (letters.Text[i] == ' ' && letters.Margins[i] >= cut)
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    private IReadOnlyList<RowRead> ReadRows(Mat image, Rect origin, double unit, FinderCandidate plate, double cut, out double readerMs)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var edges = plate.RowEdges ?? Array.Empty<FinderRow>();
+        var rows = new List<RowRead>(plate.Rows);
+        for (var k = 0; k < plate.Rows; k++)
+        {
+            FinderRow? edge = k < edges.Length && edges[k].Right > edges[k].Left && double.IsFinite(edges[k].Cap) ? edges[k] : null;
+            var letters = edge is { } e ? _reader.ReadLetters(image, e.Left - origin.X, e.Right - origin.X, e.Cap - origin.Y, unit) : null;
+            rows.Add(new RowRead(edge, letters));
+            if (plate.Rows > 1 && rows[k].TwoWords(cut))
+                break;
+        }
+
+        readerMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        return rows;
+    }
+
+    private static LabelSign SignOf(IReadOnlyList<RowRead> rows, int counted, PipelineSettings settings)
+    {
+        var cut = settings.PixelNameMinMarginNats;
+        if (counted == 1)
+            return rows[0].Sure(cut) && rows[0].TwoWords(cut) ? LabelSign.OneRow : LabelSign.None;
+        if (rows.Any(row => row.TwoWords(cut)))
+            return LabelSign.Rows;
+        return rows.Skip(1).Any(row => !row.Sure(cut) || row.Letters!.Text.Length < settings.WrappedRowLetters) ? LabelSign.RowAbove : LabelSign.None;
+    }
+
+    private static string? TextOf(IReadOnlyList<RowRead> rows)
+    {
+        static string? Text(RowRead row) => row.Letters is { Text.Length: > 0 } letters ? letters.Text : null;
+        return rows.Count == 1 ? Text(rows[0]) : string.Join("/", rows.Reverse().Select(row => Text(row) ?? "?"));
+    }
+
+    private static double MarginOf(IReadOnlyList<RowRead> rows) =>
+        rows.Where(row => row.Letters is { Margins.Count: > 0 }).Select(row => row.Letters!.MinMargin).DefaultIfEmpty(double.NaN).Min();
+
+    private static PixelRect RowBox(FinderRow row, double unit) => new(row.Left, row.Cap, row.Right - row.Left + 1, unit);
 
     private static Rect CropBox(FinderRow row, Rect origin, double unit) =>
         new((int)Math.Round(row.Left - origin.X), (int)Math.Round(row.Cap - origin.Y), (int)Math.Round(row.Right - row.Left + 1), Math.Max(1, (int)Math.Round(unit)));
@@ -223,10 +266,9 @@ public sealed class PixelReadPath : IDisposable
         return new PlateCheck(true, true, box, plate.Score, plate.Rows, distance, finderMs, stopped);
     }
 
-    public ReadResult ReadIdentityByFinder(ReadItem item, MarkerRecord marker, int minRowLength, int nameRows, int windowHeight, PipelineSettings settings, out double finderMs, out double readerMs)
+    public ReadResult ReadIdentityByFinder(ReadItem item, MarkerRecord marker, int minRowLength, int nameRows, int windowHeight, PipelineSettings settings, out PixelReadTrace trace)
     {
-        finderMs = 0;
-        readerMs = 0;
+        trace = PixelReadTrace.None;
         var image = item.Crop.Image;
         var (width, height) = WindowSize(windowHeight, settings);
         if (marker.Name is not { } name || image.Empty())
@@ -242,40 +284,32 @@ public sealed class PixelReadPath : IDisposable
         IReadOnlyList<FinderCandidate> found;
         using (var window = Cut(image, left, top, width, height))
             found = _finder.Run(window, windowHeight);
-        finderMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        trace = trace with { FinderMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds };
         if (OnLine(found, left + origin.X, top + origin.Y, expected, item.LineHeight, unit, settings) is not { } plate)
             return new ReadResult(ObservationClass.Unclear, ReadResult.NoDistanceLine);
+        trace = trace with { Score = plate.Score, Rows = plate.Rows };
         if (plate.Rows < 1 || plate.RowEdges is not { Length: > 0 } edges || !(edges[0].Right > edges[0].Left) || !double.IsFinite(edges[0].Cap))
             return new ReadResult(ObservationClass.Unclear, NoRows);
         var anchor = new PixelRect(plate.X, plate.Y, plate.W, plate.H);
-        var lowest = edges[0];
-        var rows = new List<PixelRect> { new(lowest.Left, lowest.Cap, lowest.Right - lowest.Left + 1, unit) };
-        var nameTint = RowColour.Tint(image, CropBox(lowest, origin, unit));
-        for (var k = 1; k < Math.Min(plate.Rows, edges.Length); k++)
-        {
-            if (!(edges[k].Right > edges[k].Left) || !double.IsFinite(edges[k].Cap))
-                break;
-            if (nameTint is { } tint && RowColour.Tint(image, CropBox(edges[k], origin, unit)) is { } rowTint
-                && !PlateColors.SameTint(tint, rowTint, NameplateDetectorSettings.Default.StackTintTolerance))
-                break;
-            rows.Insert(0, new PixelRect(edges[k].Left, edges[k].Cap, edges[k].Right - edges[k].Left + 1, unit));
-        }
-
+        var cut = settings.PixelNameMinMarginNats;
+        var read = ReadRows(image, origin, unit, plate, cut, out var readerMs);
+        var sign = SignOf(read, plate.Rows, settings);
+        trace = trace with { FinderRow = RowBox(edges[0], unit), ReaderMs = readerMs, Text = TextOf(read), LogP = read[0].Letters?.LogP ?? double.NaN, Margin = MarginOf(read) };
+        if (sign == LabelSign.Rows)
+            return new ReadResult(ObservationClass.Unclear, MultiWord, Anchor: anchor) { Label = sign };
+        if (read[0].Letters is not { Text.Length: > 0 } letters)
+            return new ReadResult(ObservationClass.Unclear, NoRead, Anchor: anchor) { Label = sign };
+        var rows = read.TakeWhile(row => row.Edge is not null).Select(row => RowBox(row.Edge!.Value, unit)).Reverse().ToList();
         var expectedRows = nameRows > 0 ? nameRows : rows.Count;
         IReadOnlyList<PixelRect>? kept = rows.Count == expectedRows ? rows : null;
-        started = Stopwatch.GetTimestamp();
-        var letters = _reader.ReadLetters(image, lowest.Left - origin.X, lowest.Right - origin.X, lowest.Cap - origin.Y, unit);
-        readerMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        if (letters is null || letters.Text.Length == 0)
-            return new ReadResult(ObservationClass.Unclear, NoRead, Anchor: anchor);
         if (expectedRows > 1)
         {
             if (!OwnName(name, letters.Text, expectedRows, minRowLength))
-                return new ReadResult(ObservationClass.Unclear, MultiRow, Name: letters.Text, Anchor: anchor, MinLetterMargin: letters.MinMargin);
-            return new ReadResult(ObservationClass.Name, string.Empty, name, Anchor: anchor, Rows: kept, MinLetterMargin: letters.MinMargin);
+                return new ReadResult(ObservationClass.Unclear, MultiRow, Name: letters.Text, Anchor: anchor, MinLetterMargin: letters.MinMargin) { Label = sign };
+            return new ReadResult(ObservationClass.Name, string.Empty, name, Anchor: anchor, Rows: kept, MinLetterMargin: letters.MinMargin) { Label = sign };
         }
 
-        return new ReadResult(ObservationClass.Name, string.Empty, letters.Text, letters.O0, anchor, kept, MinLetterMargin: letters.MinMargin, LetterMargins: letters.Margins);
+        return new ReadResult(ObservationClass.Name, string.Empty, letters.Text, letters.O0, anchor, kept, MinLetterMargin: letters.MinMargin, LetterMargins: letters.Margins) { Label = sign };
     }
 
     public static bool Agrees(MarkerRecord marker, ReadResult read) =>

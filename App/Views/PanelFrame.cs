@@ -9,6 +9,7 @@ namespace Iris.App.Views;
 internal static class PanelFrame
 {
     private static readonly Brush GlassBrush = Frozen(new SolidColorBrush(Argb(PanelLook.GlassArgb)));
+    private static readonly Brush SmallBackBrush = Frozen(new SolidColorBrush(Argb(TelemetryLook.BackArgb)));
     private static readonly Color BackEdge = Argb(PanelLook.BackEdgeArgb);
     private static readonly Brush[] AccentBrushes = new Brush[Enum.GetValues<AccentColor>().Length];
 
@@ -36,8 +37,10 @@ internal static class PanelFrame
 
         var backShift = PanelLook.BackEdgeOffsetPx * scale;
         var backThick = Math.Max(1.0, PanelLook.BackEdgePx * scale);
-        DrawCap(dc, box, radius, backShift, backThick, BackEdge, top: true, scale);
-        DrawCap(dc, box, radius, backShift, backThick, BackEdge, top: false, scale);
+        var solid = radius + PanelLook.AccentSidePx * scale;
+        var reach = solid + PanelLook.AccentFadePx * scale;
+        DrawCap(dc, box, radius, backShift, backThick, BackEdge, top: true, solid, reach);
+        DrawCap(dc, box, radius, backShift, backThick, BackEdge, top: false, solid, reach);
 
         dc.DrawRoundedRectangle(GlassBrush, null, box, radius, radius);
 
@@ -56,18 +59,28 @@ internal static class PanelFrame
         dc.Pop();
 
         var lineThick = Math.Max(1.0, PanelLook.AccentLinePx * scale);
-        DrawCap(dc, box, radius, 0, lineThick, accent, top: true, scale);
-        DrawCap(dc, box, radius, 0, lineThick, accent, top: false, scale);
+        DrawCap(dc, box, radius, 0, lineThick, accent, top: true, solid, reach);
+        DrawCap(dc, box, radius, 0, lineThick, accent, top: false, solid, reach);
     }
 
-    private static void DrawCap(DrawingContext dc, Rect box, double radius, double shift, double thickness, Color colour, bool top, double scale)
+    public static void DrawSmall(DrawingContext dc, Rect box, double scale, Color accent)
+    {
+        if (box.Width <= 0 || box.Height <= 0)
+            return;
+        var radius = Math.Min(TelemetryLayout.RadiusPx * scale, Math.Min(box.Width, box.Height) / 2);
+        dc.DrawRoundedRectangle(SmallBackBrush, null, box, radius, radius);
+        dc.DrawRoundedRectangle(GlassBrush, null, box, radius, radius);
+        var thick = Math.Max(1.0, TelemetryLook.AccentLinePx * scale);
+        DrawCap(dc, box, radius, 0, thick, accent, top: true, TelemetryLook.AccentSolidPx * scale, TelemetryLook.AccentReachPx * scale);
+        DrawCap(dc, box, radius, 0, thick, accent, top: false, TelemetryLook.AccentSolidPx * scale, TelemetryLook.AccentReachPx * scale);
+    }
+
+    private static void DrawCap(DrawingContext dc, Rect box, double radius, double shift, double thickness, Color colour, bool top, double fullSolid, double fullReach)
     {
         var half = thickness / 2;
         var left = box.Left + half;
         var right = box.Right - half;
         var r = Math.Max(0.0, radius - half);
-        var fullSolid = radius + PanelLook.AccentSidePx * scale;
-        var fullReach = fullSolid + PanelLook.AccentFadePx * scale;
         var reach = Math.Min(fullReach, box.Height / 2);
         var solid = reach * fullSolid / fullReach;
 

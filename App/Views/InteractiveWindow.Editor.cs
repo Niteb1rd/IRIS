@@ -18,6 +18,8 @@ public sealed partial class InteractiveWindow
 
     private const double ToolbarMarginPx = 40;
 
+    private const double ToolbarTextShare = 0.55;
+
     private const byte EditorDimAlpha = 140;
 
     private const byte EditorLayoutDimAlpha = 190;
@@ -42,17 +44,24 @@ public sealed partial class InteractiveWindow
     private string _editorError = string.Empty;
     private Brush? _stageBackground;
 
-    public bool IsEditing => _editKind is not null;
+    public bool IsEditing => _editKind is not null || _arranging;
 
     private void StartEditor(EditKind kind)
     {
-        if (_editKind is not null)
+        if (IsEditing)
             return;
-        FlushNotes();
         _editKind = kind;
         _edit = LayoutEdit.Begin(kind, _host.Settings);
-        _editorError = string.Empty;
         _nudgeHandle = LayoutEdit.DefaultHandle(kind);
+        OpenEditorLayer();
+        DrawEditor();
+        _editor.Focus();
+    }
+
+    private void OpenEditorLayer()
+    {
+        FlushNotes();
+        _editorError = string.Empty;
         _hidden.Clear();
         foreach (UIElement child in _stage.Children)
         {
@@ -69,12 +78,14 @@ public sealed partial class InteractiveWindow
         {
             _editor.MouseMove += OnEditorMouseMove;
             _editor.MouseLeftButtonUp += (_, _) => EndDrag();
-            _editor.LostMouseCapture += (_, _) => _dragHandle = EditHandle.None;
+            _editor.LostMouseCapture += (_, _) =>
+            {
+                _dragHandle = EditHandle.None;
+                StopArrangeDrag();
+            };
             _stage.Children.Add(_editor);
         }
         _editor.Visibility = Visibility.Visible;
-        DrawEditor();
-        _editor.Focus();
     }
 
     public void CancelEditor() => CloseEditor();
@@ -101,9 +112,11 @@ public sealed partial class InteractiveWindow
 
     private void CloseEditor()
     {
-        if (_editKind is null)
+        if (!IsEditing)
             return;
         _editKind = null;
+        _arranging = false;
+        _arrangeDrag = null;
         _dragHandle = EditHandle.None;
         if (_editor.IsMouseCaptured)
             _editor.ReleaseMouseCapture();
@@ -114,17 +127,22 @@ public sealed partial class InteractiveWindow
         _hidden.Clear();
         if (_stageBackground is not null)
             _stage.Background = _stageBackground;
-        RebuildSettingsPage();
+        _shownPage?.Rebuild();
     }
 
     private void ShowEditorError(string text)
     {
         _editorError = text;
-        DrawEditor();
+        if (_arranging)
+            DrawArranging();
+        else
+            DrawEditor();
     }
 
     private bool EditorKey(KeyEventArgs e)
     {
+        if (_arranging)
+            return ArrangeKey(e);
         if (_editKind is not { } kind)
             return false;
         e.Handled = true;
@@ -133,14 +151,7 @@ public sealed partial class InteractiveWindow
             CancelEditor();
             return true;
         }
-        var (x, y) = e.Key switch
-        {
-            Key.Left => (-1, 0),
-            Key.Right => (1, 0),
-            Key.Up => (0, -1),
-            Key.Down => (0, 1),
-            _ => (0, 0),
-        };
+        var (x, y) = ArrowOf(e.Key);
         if (x == 0 && y == 0)
         {
             e.Handled = false;
@@ -150,6 +161,15 @@ public sealed partial class InteractiveWindow
         DrawEditor();
         return true;
     }
+
+    private static (int X, int Y) ArrowOf(Key key) => key switch
+    {
+        Key.Left => (-1, 0),
+        Key.Right => (1, 0),
+        Key.Up => (0, -1),
+        Key.Down => (0, 1),
+        _ => (0, 0),
+    };
 
     private void StartDrag(EditHandle handle, MouseButtonEventArgs e)
     {
@@ -165,6 +185,11 @@ public sealed partial class InteractiveWindow
 
     private void OnEditorMouseMove(object sender, MouseEventArgs e)
     {
+        if (_arranging)
+        {
+            ArrangeMove(e.GetPosition(_editor));
+            return;
+        }
         if (_editKind is not { } kind || _dragHandle == EditHandle.None)
             return;
         var at = e.GetPosition(_editor);
@@ -177,6 +202,8 @@ public sealed partial class InteractiveWindow
 
     private void EndDrag()
     {
+        if (_arranging)
+            ArrangeDrop();
         _dragHandle = EditHandle.None;
         if (_editor.IsMouseCaptured)
             _editor.ReleaseMouseCapture();
@@ -553,39 +580,38 @@ public sealed partial class InteractiveWindow
         return mark;
     }
 
-    private Border Toolbar(EditKind kind)
+    private Border Toolbar(EditKind kind) => Toolbar(LayoutEdit.Title(kind), LayoutEdit.Summary(kind, _edit), () =>
+    {
+        _edit = LayoutEdit.Reset(kind, _edit);
+        DrawEditor();
+    }, SaveEditor);
+
+    private Border Toolbar(string name, string text, Action reset, Action save)
     {
         var look = PanelLook.Scale(_bounds.Height);
         var font = 17 * look;
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        var title = Text(LayoutEdit.Title(kind), 18 * look);
+        var title = Text(name, 18 * look);
         title.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(title);
-        var values = Text(LayoutEdit.Summary(kind, _edit), font, GlassParts.SecondaryBrush, regular: true);
-        values.VerticalAlignment = VerticalAlignment.Center;
-        values.Margin = new Thickness(16 * look / Scale, 0, 16 * look / Scale, 0);
-        row.Children.Add(values);
-        if (_editorError.Length > 0)
+        var words = new StackPanel
         {
-            var error = Text(_editorError, font, GlassParts.WarningBrush, regular: true);
-            error.VerticalAlignment = VerticalAlignment.Center;
-            error.Margin = new Thickness(0, 0, 16 * look / Scale, 0);
-            row.Children.Add(error);
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(16 * look / Scale, 0, 16 * look / Scale, 0),
+            MaxWidth = _bounds.Width * ToolbarTextShare / Scale,
+        };
+        void Say(string line, Brush brush)
+        {
+            var block = Text(line, font, brush, regular: true);
+            block.TextWrapping = TextWrapping.Wrap;
+            words.Children.Add(block);
         }
+        Say(text, GlassParts.SecondaryBrush);
+        if (_editorError.Length > 0)
+            Say(_editorError, GlassParts.WarningBrush);
+        row.Children.Add(words);
         row.Children.Add(new Rectangle { Width = 1, Height = 26 * look / Scale, Fill = GlassParts.SecondaryBrush, Opacity = 0.4, Margin = new Thickness(0, 0, 16 * look / Scale, 0) });
-        var reset = GlassButton("RESET", font / 0.8, () =>
-        {
-            _edit = LayoutEdit.Reset(kind, _edit);
-            DrawEditor();
-        });
-        var cancel = GlassButton("CANCEL", font / 0.8, CancelEditor);
-        var save = GlassButton("SAVE", font / 0.8, SaveEditor);
-        save.Background = AccentBrush;
-        if (save.Child is TextBlock saveText)
-            saveText.Foreground = new SolidColorBrush(Color.FromRgb(11, 14, 16));
-        save.MouseEnter += (_, _) => save.Background = AccentBrush;
-        save.MouseLeave += (_, _) => save.Background = AccentBrush;
-        foreach (var button in new[] { reset, cancel, save })
+        foreach (var button in new[] { Kit.GlassButton("RESET", font / 0.8, reset), Kit.GlassButton("CANCEL", font / 0.8, CancelEditor), Kit.AccentButton("SAVE", font / 0.8, save) })
         {
             button.Margin = new Thickness(0, 0, 10 * look / Scale, 0);
             row.Children.Add(button);

@@ -1,6 +1,6 @@
 namespace Iris.Core.Pipeline;
 
-public sealed record ReadProgress(string? Letters, ReadKind Kind, string? Reason, int Agreeing, int Needed, bool RsiNotFound = false)
+public sealed record ReadProgress(string? Letters, ReadKind Kind, string? Reason, int Agreeing, int Needed, bool RsiNotFound = false, bool HeldBack = false)
 {
     public const char Unsure = '?';
 

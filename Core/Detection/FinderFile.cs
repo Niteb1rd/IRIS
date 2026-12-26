@@ -26,10 +26,26 @@ public sealed class FinderFile
         "heat_pin", "heat_em", "heat_ir", "heat_cs", "log_w", "log_h", "dx", "dy", "has_num", "n_start", "n_end", "n_cap", "theta", "end_dx", "end_dy",
         "heat_end", "end_ox", "end_oy",
     };
+
+    public static readonly string[] AssayFinderHeads = { "heat", "dx", "dy", "log_l" };
+
+    public static readonly string[] AssayPointHeads =
+    {
+        "heat0", "heat1", "heat2", "heat3", "heat4", "heat5", "heat6", "heat7",
+        "dx0", "dy0", "dx1", "dy1", "dx2", "dy2", "dx3", "dy3", "dx4", "dy4", "dx5", "dy5", "dx6", "dy6", "dx7", "dy7",
+    };
+
+    public static readonly string[] AssayFieldHeads =
+    {
+        "heat_heading", "heat_rock", "heat_label", "heat_value", "heat_word", "heat_percent", "heat_material", "heat_quality", "log_w", "log_h", "dx", "dy",
+    };
+
     public int Head(string name) => Array.IndexOf(Heads.Split(','), name);
     public double LineAt1440, WorkScale, InScale, InOffset, Tau, MergeDyLines, MergeOverlap, SgAspect;
     public double RowsRow0, RowsPitch, RowsHalf, RowsAbove, RowsBelow, RowsKernel, RowsInk, RowsShare;
     public int Resize, PadMultiple, PadMode, Stride, PeakKernel, RowsMax;
+
+    public int StrideX;
     public List<(string Name, double Tau)> Points = new();
     public List<Layer> Layers = new();
 
@@ -42,14 +58,14 @@ public sealed class FinderFile
         {
             if (!r.ReadBytes(8).AsSpan().SequenceEqual(Magic)) throw new InvalidDataException("not a finder file");
             uint ver = r.ReadUInt32();
-            if (ver is < 1 or > 3) throw new InvalidDataException("unknown finder file version");
+            if (ver is < 1 or > 4) throw new InvalidDataException("unknown finder file version");
             var f = new FinderFile { Version = (int)ver, Design = Text(r), Info = Text(r) };
             f.LineAt1440 = r.ReadDouble(); f.WorkScale = r.ReadDouble();
             f.Resize = Size(r);
             f.ChannelOrder = Text(r);
             f.InScale = r.ReadDouble(); f.InOffset = r.ReadDouble();
             f.PadMultiple = Size(r); f.PadMode = Size(r);
-            f.Stride = Size(r);
+            f.Stride = f.StrideX = Size(r);
             f.Heads = Text(r);
             f.Tau = r.ReadDouble();
             int np = Size(r);
@@ -72,6 +88,12 @@ public sealed class FinderFile
                 if (!(f.EndWinX > 0 && f.EndWinX <= 16) || !(f.EndWinY > 0 && f.EndWinY <= 16) || !(f.EndTau > 0 && f.EndTau < 1) || !(f.EndMid >= 0 && f.EndMid <= 4))
                     throw new InvalidDataException("finder file second step out of range");
             }
+            if (ver == 4)
+            {
+                f.StrideX = Size(r);
+                if (f.StrideX < 1 || f.PadMultiple != f.Stride || f.WorkScale != 1.0)
+                    throw new InvalidDataException("finder file version 4 header out of range");
+            }
             int n = Size(r);
             if (n < 1 || n > MaxLayers || f.Resize != 1 || f.ChannelOrder != "BGR" || f.PadMultiple < 1 || f.PadMode != 1
                 || f.Stride < 1 || f.PeakKernel % 2 != 1 || !(f.LineAt1440 > 0) || !(f.WorkScale > 0) || f.RowsMax > 3)
@@ -92,7 +114,12 @@ public sealed class FinderFile
             if (r.BaseStream.Position != bytes.Length) throw new InvalidDataException("extra bytes after the finder's layers");
             if (f.Layers[^1].O != f.Heads.Split(',').Length) throw new InvalidDataException("the last layer does not match the heads");
             var hs = f.Heads.Split(',');
-            if (!hs.SequenceEqual(SignalHeads)
+            if (ver == 4)
+            {
+                if (!hs.SequenceEqual(AssayFinderHeads) && !hs.SequenceEqual(AssayPointHeads) && !hs.SequenceEqual(AssayFieldHeads))
+                    throw new InvalidDataException("finder version 4 heads out of range");
+            }
+            else if (!hs.SequenceEqual(SignalHeads)
                 && (hs.Length < 5 || hs[0] != "heat" || hs[1] != "log_w" || hs[2] != "log_h" || hs[3] != "dx" || hs[4] != "dy"
                     || (f.Head("rows0") >= 0 && !(f.Head("rows1") == f.Head("rows0") + 1 && f.Head("rows2") == f.Head("rows0") + 2 && f.Head("rows3") == f.Head("rows0") + 3))))
                 throw new InvalidDataException("finder heads out of range");
@@ -108,7 +135,8 @@ public sealed class FinderFile
             int ch = f.Channels.Length;
             foreach (var l in f.Layers)
             {
-                if (l.I != ch || (l.Residual && (l.O != l.I || l.StrideY != 1 || l.StrideX != 1)))
+                if (l.I != ch || (l.Residual && (l.O != l.I || l.StrideY != 1 || l.StrideX != 1
+                                                 || 2 * l.PadY != l.DilY * (l.Kh - 1) || 2 * l.PadX != l.DilX * (l.Kw - 1))))
                     throw new InvalidDataException("the finder's layer " + l.Name + " does not fit the layers before it");
                 ch = l.O;
             }
@@ -130,7 +158,7 @@ public sealed class FinderFile
             sx *= l.StrideX;
         }
 
-        if (sy != f.Stride || sx != f.Stride)
+        if (sy != f.Stride || sx != f.StrideX)
             throw new InvalidDataException("the finder header's stride does not match its layers");
     }
 

@@ -1,0 +1,66 @@
+{
+ "file": "finder-SP1.bin",
+ "note": "P-s2's q8.json (run 20261223-mining-scan-2) unchanged: plain maximum over the stream's first 1000 items, through the folded float network after ReLU and the residual add; the last layer (heads) is not requantised and needs no clip",
+ "layers": [
+  {
+   "index": 0,
+   "layer": "stem0",
+   "max": 27.430553436279297
+  },
+  {
+   "index": 1,
+   "layer": "stem1",
+   "max": 34.48548126220703
+  },
+  {
+   "index": 2,
+   "layer": "stem2",
+   "max": 9.843613624572754
+  },
+  {
+   "index": 3,
+   "layer": "ctx0",
+   "max": 17.155244827270508
+  },
+  {
+   "index": 4,
+   "layer": "ctx1",
+   "max": 27.79376983642578
+  },
+  {
+   "index": 5,
+   "layer": "ctx2",
+   "max": 27.79376983642578
+  },
+  {
+   "index": 6,
+   "layer": "ctx3",
+   "max": 32.4836540222168
+  },
+  {
+   "index": 7,
+   "layer": "down0",
+   "max": 5.4375739097595215
+  },
+  {
+   "index": 8,
+   "layer": "ctx1_0",
+   "max": 6.143723487854004
+  },
+  {
+   "index": 9,
+   "layer": "ctx1_1",
+   "max": 6.907918930053711
+  },
+  {
+   "index": 10,
+   "layer": "ctx1_2",
+   "max": 11.752816200256348
+  },
+  {
+   "index": 11,
+   "layer": "ctx1_3",
+   "max": 12.671449661254883
+  }
+ ]
+}

@@ -30,15 +30,16 @@ public static class TraceChannels
         TraceMode.Reading => thread switch
         {
             "rd" or "cch" => true,
-            "scn" => ev != "mining",
-            "idx" => ev is not ("batch" or "mining"),
+            "scn" => ev is not ("mining" or "mode"),
+            "idx" => ev is not ("batch" or "mining" or "assay"),
             "cap" => IsRunFrame(ev),
             _ => false,
         },
         TraceMode.Mining => thread switch
         {
-            "mng" => true,
-            "scn" or "idx" => ev == "mining",
+            "mng" or "asy" => true,
+            "scn" => ev is "mining" or "mode",
+            "idx" => ev is "mining" or "assay",
             "cap" => IsRunFrame(ev),
             _ => false,
         },

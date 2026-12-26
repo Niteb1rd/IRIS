@@ -14,6 +14,7 @@ using Iris.App.Services;
 using Iris.Core.Config;
 using Iris.Core.Overlay;
 using Iris.Core.Pipeline;
+using Iris.Core.Telemetry;
 
 namespace Iris.App.Views;
 
@@ -69,6 +70,14 @@ public interface IInteractiveHost
 
     bool RemoveUserSound(UserSound sound);
 
+    TelemetryView TelemetryView { get; }
+
+    bool ChangeTelemetryView(Func<TelemetryView, TelemetryView> change);
+
+    TelemetrySnapshot? Telemetry { get; }
+
+    TelemetryState TelemetryState { get; }
+
     IReadOnlyList<string> MiningOres();
 }
 
@@ -92,7 +101,7 @@ public sealed partial class InteractiveWindow : Window
     private readonly LayoutClock _layout = new();
     private readonly AppSettings _opened;
     private TextBlock? _message;
-    private int _rowCharsPerLine = 1;
+    private double _rowLineWidth;
     private bool _closing;
     private bool _fading;
 
@@ -126,7 +135,11 @@ public sealed partial class InteractiveWindow : Window
                 RequestExit(returnToGame: false);
         };
         Closing += OnClosing;
-        Closed += (_, _) => StopNotesTimer();
+        Closed += (_, _) =>
+        {
+            StopNotesTimer();
+            HideShownPage();
+        };
     }
 
     public static bool CanDraw => (RenderCapability.Tier >> 16) > 0;
@@ -372,8 +385,8 @@ public sealed partial class InteractiveWindow : Window
         content.Children.Add(scroll);
 
         var pad = PanelLook.FramePadPx * PanelLook.Scale(_bounds.Height);
-        var textPx = width - 2 * pad - font * 2.0 / 3.0 - 2 * font * 0.7;
-        var charsPerLine = PanelLayout.CharsPerLine(textPx, font);
+        var textPx = width - 2 * pad - font * 2.0 / 3.0 - 2 * font * 0.7 - SystemParameters.VerticalScrollBarWidth * Scale;
+        _rowLineWidth = PanelLayout.LineWidth(textPx, font);
         var shown = _roster;
 
         if (shown.Count == 0)
@@ -393,7 +406,7 @@ public sealed partial class InteractiveWindow : Window
                 rows.Children.Add(MakeDivider(font, gap));
                 dividerShown = true;
             }
-            rows.Children.Add(MakePlayerRow(entry, charsPerLine, paddingY, gap, corner));
+            rows.Children.Add(MakePlayerRow(entry, paddingY, gap, corner));
         }
 
         var frame = GlassParts.Framed(content, look, AccentColour);
@@ -425,10 +438,9 @@ public sealed partial class InteractiveWindow : Window
         return grid;
     }
 
-    private Border MakePlayerRow(RosterEntry entry, int charsPerLine, double paddingY, double gap, double corner)
+    private Border MakePlayerRow(RosterEntry entry, double paddingY, double gap, double corner)
     {
         var row = MakeRowShell(paddingY, gap, corner);
-        _rowCharsPerLine = charsPerLine;
         FillRow(row, entry);
 
         row.MouseEnter += (_, _) => PaintRow(row, entry, hover: true);
@@ -457,14 +469,14 @@ public sealed partial class InteractiveWindow : Window
         var lines = new StackPanel();
         lines.Children.Add(Text(entry.Handle, font));
         var settings = _host.Settings;
-        foreach (var line in PanelText.Lines(identity.Orgs, settings.PanelOrgDisplay, settings.PanelMainOrgOnly, _rowCharsPerLine))
+        foreach (var line in PanelText.Lines(identity.Orgs, settings.PanelOrgDisplay, settings.PanelMainOrgOnly, _rowLineWidth))
             lines.Children.Add(Text(line, font, GlassParts.OrgTextBrush, regular: true));
-        AddExtraRowLines(entry, lines, font, _rowCharsPerLine);
+        AddExtraRowLines(entry, lines, font, _rowLineWidth);
         row.Child = lines;
         PaintRow(row, entry, hover: row.IsMouseOver);
     }
 
-    partial void AddExtraRowLines(RosterEntry entry, StackPanel lines, double font, int charsPerLine);
+    partial void AddExtraRowLines(RosterEntry entry, StackPanel lines, double font, double lineWidth);
 
     private void PaintRow(Border row, RosterEntry entry, bool hover)
     {

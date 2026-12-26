@@ -70,6 +70,10 @@ public sealed record LiveSettings
 
     public const double ScanShrinkAreaShare = 0.5;
 
+    public const double CaptureLingerMs = 3000.0;
+
+    public const int CaptureIdlePollMs = 200;
+
     public const int CaptureUnavailablePauseMs = 50;
 
     public const int WorkerErrorPauseMs = 50;
@@ -86,7 +90,7 @@ public sealed record LiveSettings
 
     public const long CaptureSwitchAfterMs = 7000;
 
-    public const int FramePoolSize = 11;
+    public const int FramePoolSize = 12;
 
     public const int ReadbackFrames = 3;
 
@@ -98,6 +102,14 @@ public sealed record LiveSettings
 
     public const double ReadbackEarlyCompareMs = 100.0;
 
+    public const int ReadbackEarlyProofTests = 200;
+
+    public const double ReadbackEarlyCompareLaterMs = 5000.0;
+
+    public const double ReadbackEarlySlowMarkMs = 40.0;
+
+    public const double ReadbackEarlySlowMarkWait = 100.0;
+
     public const int CaptureAcquireTimeoutMs = 50;
 
     public const long CaptureRetryAfterFailureMs = 2000;
@@ -105,6 +117,12 @@ public sealed record LiveSettings
     public const long CaptureNoFrameRestartMs = 3000;
 
     public const double CaptureMinUpdateMs = 1.0;
+
+    public const double CaptureHoldMs = 1000.0;
+
+    public const double CaptureRateSlack = 0.05;
+
+    public const double FrameIntervalFreshMs = 5000.0;
 
     public const int CaptureGpuPriority = 0;
 

@@ -23,7 +23,7 @@ public enum PolicyEvent
     Stopped,
 }
 
-public sealed record PolicyResult(PolicyEvent Event, ReadKind Kind, string? Name, int? DuplicateOf, bool Restored = false);
+public sealed record PolicyResult(PolicyEvent Event, ReadKind Kind, string? Name, int? DuplicateOf, bool Restored = false, bool HeldBack = false);
 
 public readonly record struct ReadCandidate(int Id, bool Unclear, double CentreDistance, double LastReadMs);
 
@@ -63,6 +63,7 @@ public sealed class ReadPolicy
 
         plate.ReadsTotal++;
         plate.LastReadMs = observation.Ms;
+        plate.Note(observation.Label, observation.Ms, observation.Rows, _settings);
         var firstName = !plate.EverNamed;
         var kind = ReadKind.Unclear;
         string? name = null;
@@ -118,8 +119,13 @@ public sealed class ReadPolicy
         if (plate.Status is PlateStatus.Confirmed or PlateStatus.Stopped)
             return new PolicyResult(PolicyEvent.None, kind, name, duplicateOf);
 
-        plate.Status = kind == ReadKind.Unclear ? PlateStatus.Unclear : PlateStatus.Unconfirmed;
+        if (plate.LabelReads >= _settings.LabelReads)
+        {
+            plate.Status = PlateStatus.Stopped;
+            return new PolicyResult(PolicyEvent.Stopped, kind, name, duplicateOf);
+        }
 
+        plate.Status = kind == ReadKind.Unclear ? PlateStatus.Unclear : PlateStatus.Unconfirmed;
         if (kind == ReadKind.Name && restored is not null)
         {
             plate.Status = PlateStatus.Confirmed;
@@ -131,8 +137,9 @@ public sealed class ReadPolicy
         var n = _settings.ConfirmReads;
         if (kind == ReadKind.Name && recent.Count >= n && IsConfirmable(recent, n, Math.Min(recent.Count, _settings.ConfirmWindowReads), observation.LineHeight))
         {
-            if (!decided)
-                return new PolicyResult(PolicyEvent.None, kind, name, duplicateOf);
+            var held = plate.Holds(observation.Ms, observation.Rows, _settings.LabelHoldMs);
+            if (!decided || held)
+                return new PolicyResult(PolicyEvent.None, kind, name, duplicateOf, HeldBack: decided && held);
             plate.Status = PlateStatus.Confirmed;
             plate.Name = name;
             return new PolicyResult(PolicyEvent.Confirmed, kind, name, duplicateOf);

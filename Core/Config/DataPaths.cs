@@ -54,6 +54,8 @@ public sealed class DataPaths
 
     public string SoundsFolder => Path.Combine(ConfigFolder, SoundConfigToml.FolderName);
 
+    public string TelemetryFile => Path.Combine(ConfigFolder, TelemetryViewToml.FileName);
+
     public string DossierNotesFile => Path.Combine(ConfigFolder, DossierNotes.FileName);
 
     public string CacheFile => Path.Combine(DataFolder, CacheFileName);

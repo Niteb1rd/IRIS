@@ -1,0 +1,91 @@
+{
+ "file": "finder-SF1.bin",
+ "note": "F-s1's q8.json (run 20261223-mining-scan-2) unchanged: plain maximum over the stream's first 1000 items, through the folded float network after ReLU and the residual add; the last layer (heads) is not requantised and needs no clip",
+ "layers": [
+  {
+   "index": 0,
+   "layer": "stem0",
+   "max": 14.618892669677734
+  },
+  {
+   "index": 1,
+   "layer": "stem1",
+   "max": 50.911048889160156
+  },
+  {
+   "index": 2,
+   "layer": "stem2",
+   "max": 20.231916427612305
+  },
+  {
+   "index": 3,
+   "layer": "ctx0",
+   "max": 25.24628448486328
+  },
+  {
+   "index": 4,
+   "layer": "ctx1",
+   "max": 30.789276123046875
+  },
+  {
+   "index": 5,
+   "layer": "ctx2",
+   "max": 38.65142059326172
+  },
+  {
+   "index": 6,
+   "layer": "ctx3",
+   "max": 64.99597930908203
+  },
+  {
+   "index": 7,
+   "layer": "down0",
+   "max": 12.698884963989258
+  },
+  {
+   "index": 8,
+   "layer": "ctx1_0",
+   "max": 15.254501342773438
+  },
+  {
+   "index": 9,
+   "layer": "ctx1_1",
+   "max": 22.135562896728516
+  },
+  {
+   "index": 10,
+   "layer": "ctx1_2",
+   "max": 25.840829849243164
+  },
+  {
+   "index": 11,
+   "layer": "ctx1_3",
+   "max": 25.94542121887207
+  },
+  {
+   "index": 12,
+   "layer": "down1",
+   "max": 6.627252578735352
+  },
+  {
+   "index": 13,
+   "layer": "ctx2_0",
+   "max": 10.812946319580078
+  },
+  {
+   "index": 14,
+   "layer": "ctx2_1",
+   "max": 12.02574348449707
+  },
+  {
+   "index": 15,
+   "layer": "ctx2_2",
+   "max": 18.568359375
+  },
+  {
+   "index": 16,
+   "layer": "ctx2_3",
+   "max": 23.954463958740234
+  }
+ ]
+}

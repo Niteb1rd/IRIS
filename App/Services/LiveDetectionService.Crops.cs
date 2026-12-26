@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Windows.Threading;
+using Iris.Core.Assay;
 using Iris.Core.Lookup;
 using Iris.Core.Detection;
 using Iris.Core.Mining;
@@ -86,6 +87,31 @@ public sealed partial class LiveDetectionService
             {
                 Directory.CreateDirectory(folder);
                 Cv2.ImWrite(Path.Combine(folder, name), copy);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OpenCVException)
+            {
+            }
+            finally
+            {
+                copy.Dispose();
+            }
+        });
+    }
+
+    private void KeepAssayPanel(Mat image, AssayState state, string sidecar)
+    {
+        if (++_assayPanelsKept > AssaySettings.Default.KeptPanelsPerRun)
+            return;
+        var copy = image.Clone();
+        var folder = Path.Combine(_services.Paths.LogsFolder, "assay");
+        var stem = string.Create(CultureInfo.InvariantCulture, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}_q{state.Quality}");
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                Cv2.ImWrite(Path.Combine(folder, stem + ".png"), copy);
+                File.WriteAllText(Path.Combine(folder, stem + ".json"), sidecar);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OpenCVException)
             {

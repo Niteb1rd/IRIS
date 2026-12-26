@@ -7,7 +7,8 @@ namespace Iris.App.Views;
 
 internal static class OverlayFonts
 {
-    private const string QuanticoFamilyUri = "pack://application:,,,/Assets/#Quantico";
+    private const string AppAddress = "pack://application:,,,/";
+    private const string Quantico = "./Assets/#Quantico";
     private const string FallbackFamily = "Segoe UI";
 
     private static Typeface? _bold;
@@ -17,22 +18,23 @@ internal static class OverlayFonts
 
     public static Typeface Regular => _regular ??= Load(FontWeights.Normal) ?? Bold;
 
+    public static bool Found => IsQuantico(Bold, FontWeights.Bold) && IsQuantico(Regular, FontWeights.Normal);
+
     private static Typeface? Load(FontWeight weight)
     {
         try
         {
-            var quantico = new Typeface(new FontFamily(QuanticoFamilyUri), FontStyles.Normal, weight, FontStretches.Normal);
-            if (quantico.TryGetGlyphTypeface(out var glyphs)
-                && glyphs.Weight == weight
-                && glyphs.FamilyNames.Values.Any(name => name.IndexOf("Quantico", StringComparison.OrdinalIgnoreCase) >= 0))
-            {
-                return quantico;
-            }
+            var quantico = new Typeface(new FontFamily(new Uri(AppAddress), Quantico), FontStyles.Normal, weight, FontStretches.Normal);
+            return IsQuantico(quantico, weight) ? quantico : null;
         }
         catch (Exception)
         {
+            return null;
         }
-
-        return null;
     }
+
+    private static bool IsQuantico(Typeface face, FontWeight weight) =>
+        face.TryGetGlyphTypeface(out var glyphs)
+        && glyphs.Weight == weight
+        && glyphs.FamilyNames.Values.Any(name => name.IndexOf("Quantico", StringComparison.OrdinalIgnoreCase) >= 0);
 }

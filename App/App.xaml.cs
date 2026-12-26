@@ -29,6 +29,8 @@ public partial class App : Application
     private DispatcherTimer? _updateWait;
     private CacheUpdater? _updater;
     private HostedConfigAutoChecker? _hostedChecker;
+    private TelemetryService? _telemetry;
+    private CostRunner? _costRunner;
     private UpdateNotifier? _updateNotifier;
     private OverlayController? _overlay;
     private InteractiveOverlay? _interactive;
@@ -104,7 +106,7 @@ public partial class App : Application
         _imports = imports;
         _updater = updater;
 
-        var tray = new TrayIcon();
+        var tray = new TrayIcon(AppVersion.Diagnostics);
         _tray = tray;
         updater.RefreshingChanged += (_, _) => tray.SetActivity(updater.IsRefreshing ? "refreshing the cache..." : null);
         updater.FillMissingFinished += (_, message) => ShowStatus(message);
@@ -113,6 +115,8 @@ public partial class App : Application
         var overlay = new OverlayController(services, imports);
         _overlay = overlay;
         overlay.Start();
+        if (!OverlayFonts.Found)
+            services.Log.Write(services.Clock.UtcNow, "The overlay's own font (Quantico) could not be loaded; Segoe UI takes its place");
         _interactive = new InteractiveOverlay(services, overlay, () => _configWindow, () => imports.IsBusy);
         _interactive.TraySettingsRequested += (_, _) => OpenSettings();
 
@@ -192,6 +196,14 @@ public partial class App : Application
         _hostedChecker = checker;
         checker.Start();
 
+        _telemetry = new TelemetryService(services);
+        if (AppVersion.Diagnostics)
+        {
+            var costRunner = new CostRunner(services, overlay, () => live.PicturesTaken);
+            _costRunner = costRunner;
+            tray.CostRunRequested += (_, _) => costRunner.Start();
+        }
+
         var notifier = new UpdateNotifier(
             services, () => !_shuttingDown && !imports.IsBusy && !PromptDialog.IsAnyOpen, text => _tray?.SetActivity(text), ApplyUpdate);
         _updateNotifier = notifier;
@@ -213,6 +225,10 @@ public partial class App : Application
         _updateWait = null;
         _hostedChecker?.Dispose();
         _hostedChecker = null;
+        _costRunner?.Dispose();
+        _costRunner = null;
+        _telemetry?.Dispose();
+        _telemetry = null;
         _updateNotifier?.Dispose();
         _updateNotifier = null;
         _live?.Dispose();

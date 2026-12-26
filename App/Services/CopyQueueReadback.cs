@@ -26,6 +26,8 @@ internal sealed partial class CopyQueueReadback : IDisposable
 
     public static bool Abandoned { get; private set; }
 
+    public bool LeftMark { get; private set; }
+
     private static readonly List<object> s_abandoned = new();
 
     private static readonly Guid DxgiResource1Iid = new("30961379-4609-4a41-998e-54fe567ee0c1");
@@ -89,7 +91,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
     private ulong _fastDoneValue;
     private static bool s_fastBroken;
     private static bool s_earlyLogged;
-    private double _lastCompareMs = double.NegativeInfinity;
+    private static readonly ComparePacing s_pacing = new();
     private readonly Dictionary<IntPtr, (Vd12.ID3D12Resource Resource, uint Width, uint Height)> _opened = new();
     private readonly List<Vd12.ID3D12Resource> _retired = new();
     private readonly Action<string>? _log;
@@ -102,6 +104,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
     private int _tests;
     private int _testsDiffered;
     private readonly List<double> _fastTimes = new();
+    private readonly List<double> _fastScanTimes = new();
     private int _lateChecked;
     private int _lateDiffered;
     private int _lateTests;
@@ -113,6 +116,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
     private readonly List<Rect> _lastRegions = new();
     private byte[] _lastPixels = Array.Empty<byte>();
     private double _statsStartMs = double.NaN;
+    private double _sweptMs = double.NaN;
     private ulong _syncValue;
     private ulong _doneValue;
     private byte[] _rows = Array.Empty<byte>();
@@ -224,7 +228,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
             var (resource, owned) = Open(texture, texture.Description);
             source.Owned = owned;
 
-            if (EarlyCopies && !EarlyCopiesFailed && patches.Count > 0 && EarlyReady())
+            if (EarlyCopies && !EarlyCopiesFailed && (patches.Count > 0 || scan is not null) && EarlyReady())
             {
                 var lateBatch = LateDue();
                 if (!EarlyCopiesFailed)
@@ -369,7 +373,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
             early.Buffer.Unmap(0);
         }
 
-        var test = ChangedSinceLast(batch, mapped) && early.Idle && early.OrderSeen && early.BeforeMark;
+        var test = ChangedSinceLast(batch.Regions, batch.Offsets, batch.Pitches, mapped) && early.Idle && early.OrderSeen && early.BeforeMark;
         LastEarlyTest = test ? 1 : 0;
         _checked++;
         if (differs)
@@ -384,14 +388,14 @@ internal sealed partial class CopyQueueReadback : IDisposable
         return differs ? 1 : 0;
     }
 
-    private bool ChangedSinceLast(Batch batch, ReadOnlySpan<byte> mapped)
+    private bool ChangedSinceLast(List<Rect> regions, List<ulong> offsets, List<int> pitches, ReadOnlySpan<byte> pixels)
     {
         var changed = false;
         ReadOnlySpan<byte> kept = _lastPixels;
-        for (var i = 0; i < batch.Regions.Count && !changed; i++)
+        for (var i = 0; i < regions.Count && !changed; i++)
         {
-            var region = batch.Regions[i];
-            var pitch = batch.Pitches[i];
+            var region = regions[i];
+            var pitch = pitches[i];
             var lastAt = 0;
             for (var j = 0; j < _lastRegions.Count && !changed; j++)
             {
@@ -405,7 +409,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
                     var bytes = (right - left) * 4;
                     for (var y = top; y < bottom; y++)
                     {
-                        var current = mapped.Slice((int)batch.Offsets[i] + (y - region.Y) * pitch + (left - region.X) * 4, bytes);
+                        var current = pixels.Slice((int)offsets[i] + (y - region.Y) * pitch + (left - region.X) * 4, bytes);
                         var before = kept.Slice(lastAt + (y - last.Y) * last.Width * 4 + (left - last.X) * 4, bytes);
                         if (!current.SequenceEqual(before))
                         {
@@ -420,27 +424,25 @@ internal sealed partial class CopyQueueReadback : IDisposable
         }
 
         var total = 0;
-        for (var i = 0; i < batch.Regions.Count; i++)
-            total += batch.Regions[i].Width * 4 * batch.Regions[i].Height;
+        foreach (var region in regions)
+            total += region.Width * 4 * region.Height;
         if (_lastPixels.Length < total)
             _lastPixels = new byte[Align(total, BufferStep)];
 
         Span<byte> keep = _lastPixels;
         var at = 0;
-        for (var i = 0; i < batch.Regions.Count; i++)
+        for (var i = 0; i < regions.Count; i++)
         {
-            var region = batch.Regions[i];
-            var pitch = batch.Pitches[i];
-            var rowBytes = region.Width * 4;
-            for (var y = 0; y < region.Height; y++)
+            var rowBytes = regions[i].Width * 4;
+            for (var y = 0; y < regions[i].Height; y++)
             {
-                mapped.Slice((int)batch.Offsets[i] + y * pitch, rowBytes).CopyTo(keep.Slice(at, rowBytes));
+                pixels.Slice((int)offsets[i] + y * pitches[i], rowBytes).CopyTo(keep.Slice(at, rowBytes));
                 at += rowBytes;
             }
         }
 
         _lastRegions.Clear();
-        _lastRegions.AddRange(batch.Regions);
+        _lastRegions.AddRange(regions);
         return changed;
     }
 
@@ -455,6 +457,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        ReleaseMarks();
         var idle = QueueIdle(_queue, _done, ++_doneValue);
         if (_fastQueue is not null && _fastDone is not null)
             idle &= QueueIdle(_fastQueue, _fastDone, ++_fastDoneValue);
@@ -495,6 +498,25 @@ internal sealed partial class CopyQueueReadback : IDisposable
         TryDispose(_device);
         TryDispose(_context4);
         _event.Dispose();
+    }
+
+    private void ReleaseMarks()
+    {
+        try
+        {
+            var passed = _sync12.CompletedValue;
+            var now = StopwatchClock.Shared.NowMs;
+            foreach (var late in _lates)
+                if (late.Ticket != 0 && passed < late.SyncValue)
+                    s_pacing.MarkEnded(now, late.IssuedMs, now);
+            if (passed >= _syncValue)
+                return;
+            LeftMark = true;
+            _sync12.Signal(_syncValue);
+        }
+        catch (Exception ex) when (ex is SharpGenException or COMException)
+        {
+        }
     }
 
     private static bool QueueIdle(Vd12.ID3D12CommandQueue queue, Vd12.ID3D12Fence fence, ulong last)
@@ -669,9 +691,10 @@ internal sealed partial class CopyQueueReadback : IDisposable
         var done = _done.CompletedValue;
         var synced = _sync12.CompletedValue;
         SweepRing(_patches, now, synced, done, fastDone, false);
-        SweepRing(_scans, now, synced, done, fastDone, false);
+        SweepRing(_scans, now, synced, done, fastDone, false, scans: true);
         SweepRing(_earlies, now, synced, done, fastDone, true);
         SweepLates(now, synced, done);
+        _sweptMs = now;
         if (!_logStats)
             return;
         if (double.IsNaN(_statsStartMs))
@@ -680,7 +703,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
             LogStats(now);
     }
 
-    private void SweepRing(Batch[] ring, double now, ulong synced, ulong done, ulong fastDone, bool early)
+    private void SweepRing(Batch[] ring, double now, ulong synced, ulong done, ulong fastDone, bool early, bool scans = false)
     {
         foreach (var batch in ring)
         {
@@ -706,7 +729,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
                 }
                 else if (batch.Fast)
                 {
-                    _fastTimes.Add(now - batch.IssuedMs);
+                    (scans ? _fastScanTimes : _fastTimes).Add(now - batch.IssuedMs);
                 }
                 else
                 {
@@ -723,13 +746,13 @@ internal sealed partial class CopyQueueReadback : IDisposable
 
     private void LogStats(double now)
     {
-        if (_syncTimes.Count > 0 || _fastTimes.Count > 0)
+        if (_syncTimes.Count > 0 || _fastTimes.Count > 0 || _fastScanTimes.Count > 0)
         {
             var check = _checked > 0 && _earlyTimes.Count > 0
                 ? $"; mark check: {_checked} patch batches also copied before the mark, {_differed} differed; {_tests} of them were a test (copied at once and before the mark had passed, picture changed), {_testsDiffered} of those differed; the early copies were done after avg {Average(_earlyTimes):0.0} / p95 {P95(_earlyTimes):0.0} ms"
                 : string.Empty;
-            var early = _fastTimes.Count > 0
-                ? $"; early copies: {_fastTimes.Count} patch batches read from copies made before the mark, done after avg {Average(_fastTimes):0.0} / p95 {P95(_fastTimes):0.0} ms; {_lateChecked} compared with copies made after it, {_lateDiffered} differed; {_lateTests} of the comparisons were a test (the early copies done before the mark had passed, picture changed), {_lateTestsDiffered} of those differed"
+            var early = _fastTimes.Count > 0 || _fastScanTimes.Count > 0
+                ? $"; early copies: {_fastTimes.Count} patch batches{DoneAfter(_fastTimes)} and {_fastScanTimes.Count} scan regions{DoneAfter(_fastScanTimes)} read from copies made before the mark; {_lateChecked} compared with copies made after it, {_lateDiffered} differed; {_lateTests} of the comparisons were a test (the early copies done before the mark had passed, picture changed), {_lateTestsDiffered} of those differed"
                 : string.Empty;
             var marked = _syncTimes.Count > 0
                 ? $"D3D11 mark passed after avg {Average(_syncTimes):0.0} / p95 {P95(_syncTimes):0.0} ms; copies done after that avg {Average(_copyTimes):0.0} / p95 {P95(_copyTimes):0.0} ms"
@@ -741,6 +764,7 @@ internal sealed partial class CopyQueueReadback : IDisposable
         _copyTimes.Clear();
         _earlyTimes.Clear();
         _fastTimes.Clear();
+        _fastScanTimes.Clear();
         _checked = 0;
         _differed = 0;
         _tests = 0;
@@ -751,6 +775,9 @@ internal sealed partial class CopyQueueReadback : IDisposable
         _lateTestsDiffered = 0;
         _statsStartMs = now;
     }
+
+    private static string DoneAfter(List<double> values) =>
+        values.Count == 0 ? string.Empty : $" (done after avg {Average(values):0.0} / p95 {P95(values):0.0} ms)";
 
     private static double Average(List<double> values)
     {

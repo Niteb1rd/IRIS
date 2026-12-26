@@ -1,0 +1,62 @@
+{
+ "file": "reader-SN2.bin",
+ "crops": 256,
+ "note": "N4-s1's calib.json (run 20261223-mining-scan-2) unchanged: plain maximum of each layer after ReLU and the residual add, the attention's as the collapse's output; 256 stream crops",
+ "layers": [
+  {
+   "index": 0,
+   "layer": "c1",
+   "max": 18.293201446533203
+  },
+  {
+   "index": 1,
+   "layer": "c2",
+   "max": 24.477476119995117
+  },
+  {
+   "index": 2,
+   "layer": "c3",
+   "max": 15.210343360900879
+  },
+  {
+   "index": 3,
+   "layer": "c4",
+   "max": 15.483880996704102
+  },
+  {
+   "index": 4,
+   "layer": "c5",
+   "max": 26.565855026245117
+  },
+  {
+   "index": 5,
+   "layer": "att",
+   "max": 25.399019241333008
+  },
+  {
+   "index": 6,
+   "layer": "p1",
+   "max": 7.928071975708008
+  },
+  {
+   "index": 7,
+   "layer": "t1",
+   "max": 7.928071975708008
+  },
+  {
+   "index": 8,
+   "layer": "t2",
+   "max": 7.941221714019775
+  },
+  {
+   "index": 9,
+   "layer": "t3",
+   "max": 16.367633819580078
+  },
+  {
+   "index": 10,
+   "layer": "t4",
+   "max": 17.37107276916504
+  }
+ ]
+}

@@ -31,7 +31,7 @@ internal sealed partial class CopyQueueReadback
             if (!s_earlyLogged)
             {
                 s_earlyLogged = true;
-                _log?.Invoke($"Window capture: early copies are on (capture_early_copies): the tracking patches are read from copies made before the D3D11 mark and compared with copies made after it at most every {LiveSettings.ReadbackEarlyCompareMs:0} ms");
+                _log?.Invoke($"Window capture: early copies are on (capture_early_copies): every region is read from a copy made before the D3D11 mark; a sample is compared with copies made after it, at most every {LiveSettings.ReadbackEarlyCompareMs:0} ms until {LiveSettings.ReadbackEarlyProofTests} comparisons were tests without a difference, then every {LiveSettings.ReadbackEarlyCompareLaterMs / 1000:0} s, and less often after a slow mark");
             }
 
             return true;
@@ -47,7 +47,7 @@ internal sealed partial class CopyQueueReadback
         }
     }
 
-    private Batch? LateDue() => StopwatchClock.Shared.NowMs - _lastCompareMs >= LiveSettings.ReadbackEarlyCompareMs ? FreeBatch(_lates) : null;
+    private Batch? LateDue() => s_pacing.Due(StopwatchClock.Shared.NowMs) ? FreeBatch(_lates) : null;
 
     private (ReadbackTicket Patches, ReadbackTicket Scan) IssueEarly(Batch patchBatch, Batch? scanBatch, Batch? lateBatch, Vd12.ID3D12Resource resource,
         Vd.ID3D11Texture2D texture, IReadOnlyList<Rect> patches, Rect? scan, Source source)
@@ -55,20 +55,17 @@ internal sealed partial class CopyQueueReadback
         var now = StopwatchClock.Shared.NowMs;
         var patchTicket = Fill(patchBatch, resource, patches, source, 0, now, true);
         var scanTicket = default(ReadbackTicket);
-        if (lateBatch is null && scanBatch is null)
+        if (scanBatch is not null)
+            scanTicket = Fill(scanBatch, resource, new[] { scan!.Value }, source, 0, now, true);
+        if (lateBatch is null)
             return (patchTicket, scanTicket);
 
+        var read = patches.Count > 0 ? patchBatch : scanBatch!;
         var syncValue = Mark(texture);
-        if (lateBatch is not null)
-        {
-            Fill(lateBatch, resource, patches, source, syncValue, now, false);
-            patchBatch.LateTicket = lateBatch.Ticket;
-            patchBatch.MarkValue = syncValue;
-            _lastCompareMs = now;
-        }
-
-        if (scanBatch is not null)
-            scanTicket = Fill(scanBatch, resource, new[] { scan!.Value }, source, syncValue, now, false);
+        Fill(lateBatch, resource, patches.Count > 0 ? patches : new[] { CompareSample.Of(scan!.Value) }, source, syncValue, now, false);
+        read.LateTicket = lateBatch.Ticket;
+        read.MarkValue = syncValue;
+        s_pacing.Issued(now);
         return (patchTicket, scanTicket);
     }
 
@@ -118,26 +115,30 @@ internal sealed partial class CopyQueueReadback
         if (late is null || late.Regions.Count != batch.Regions.Count)
             return;
         var total = 0;
-        for (var i = 0; i < batch.Regions.Count; i++)
-            total += batch.Regions[i].Width * 4 * batch.Regions[i].Height;
+        foreach (var region in late.Regions)
+            total += region.Width * 4 * region.Height;
         if (late.Kept.Length < total)
             late.Kept = new byte[Align(total, BufferStep)];
 
+        var offsets = new List<ulong>(late.Regions.Count);
+        var pitches = new List<int>(late.Regions.Count);
         Span<byte> keep = late.Kept;
         var at = 0;
-        for (var i = 0; i < batch.Regions.Count; i++)
+        for (var i = 0; i < late.Regions.Count; i++)
         {
-            var region = batch.Regions[i];
-            var pitch = batch.Pitches[i];
+            var region = late.Regions[i];
+            var first = CompareSample.FirstByte((int)batch.Offsets[i], batch.Pitches[i], batch.Regions[i], region);
             var rowBytes = region.Width * 4;
+            offsets.Add((ulong)at);
+            pitches.Add(rowBytes);
             for (var y = 0; y < region.Height; y++)
             {
-                mapped.Slice((int)batch.Offsets[i] + y * pitch, rowBytes).CopyTo(keep.Slice(at, rowBytes));
+                mapped.Slice(first + y * batch.Pitches[i], rowBytes).CopyTo(keep.Slice(at, rowBytes));
                 at += rowBytes;
             }
         }
 
-        late.Changed = ChangedSinceLast(batch, mapped);
+        late.Changed = ChangedSinceLast(late.Regions, offsets, pitches, late.Kept);
         late.EarlyBeforeMark = batch.OrderSeen && batch.BeforeMark;
         late.KeptValid = true;
     }
@@ -149,7 +150,11 @@ internal sealed partial class CopyQueueReadback
             if (batch.Ticket == 0)
                 continue;
             if (double.IsNaN(batch.SyncSeenMs) && synced >= batch.SyncValue)
+            {
                 batch.SyncSeenMs = now;
+                s_pacing.MarkEnded(now, batch.IssuedMs, _sweptMs);
+            }
+
             if (done < batch.DoneValue)
                 continue;
             if (_logStats && !batch.Timed)
@@ -228,7 +233,12 @@ internal sealed partial class CopyQueueReadback
         }
 
         if (!differs)
+        {
+            if (test)
+                s_pacing.Passed();
             return;
+        }
+
         _lateDiffered++;
         _comparedDifferedSince++;
         if (test)
@@ -236,6 +246,6 @@ internal sealed partial class CopyQueueReadback
         if (EarlyCopiesFailed)
             return;
         EarlyCopiesFailed = true;
-        _log?.Invoke("Window capture: patches copied before the D3D11 mark differed from the copies made after it; every copy waits for the mark again until IRIS starts again");
+        _log?.Invoke("Window capture: pixels copied before the D3D11 mark differed from the copies made after it; every copy waits for the mark again until IRIS starts again");
     }
 }

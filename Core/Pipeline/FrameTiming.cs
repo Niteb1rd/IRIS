@@ -17,6 +17,9 @@ public sealed class TrackingSchedule
     public bool Due(double frameMs, double capHz) =>
         double.IsNaN(_nextAllowed) || frameMs >= _nextAllowed - PipelineSettings.SlackMs(1000.0 / capHz);
 
+    public double WaitMs(double nowMs, double capHz) =>
+        double.IsNaN(_nextAllowed) ? 0.0 : Math.Max(0.0, _nextAllowed - PipelineSettings.SlackMs(1000.0 / capHz) - nowMs);
+
     public void Take(double frameMs, double capHz)
     {
         var period = 1000.0 / capHz;

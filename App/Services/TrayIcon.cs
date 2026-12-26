@@ -15,7 +15,7 @@ public sealed class TrayIcon : IDisposable
     private readonly Forms.ToolStripMenuItem _disableOverlayItem;
     private bool _disposed;
 
-    public TrayIcon()
+    public TrayIcon(bool developer)
     {
         var settingsItem = new Forms.ToolStripMenuItem("Settings…");
         settingsItem.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
@@ -39,6 +39,12 @@ public sealed class TrayIcon : IDisposable
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(openLogItem);
         _menu.Items.Add(openConfigItem);
+        if (developer)
+        {
+            var costRunItem = new Forms.ToolStripMenuItem("Start a cost run in the game (3 minutes)");
+            costRunItem.Click += (_, _) => CostRunRequested?.Invoke(this, EventArgs.Empty);
+            _menu.Items.Add(costRunItem);
+        }
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(quitItem);
         _menu.Opened += (_, _) => KeepAboveTaskbar();
@@ -69,6 +75,8 @@ public sealed class TrayIcon : IDisposable
     public event EventHandler? OpenLogRequested;
 
     public event EventHandler? OpenConfigLocationRequested;
+
+    public event EventHandler? CostRunRequested;
 
     public event EventHandler? QuitRequested;
 

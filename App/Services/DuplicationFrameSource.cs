@@ -62,6 +62,12 @@ public sealed class DuplicationFrameSource : IFrameSource
 
     public WaitHandle? CompletionHandle => _readback?.CompletionHandle;
 
+    public void LetGo()
+    {
+    }
+
+    public bool Rests => _held is not null;
+
     public bool CanTakeFrame => _readback?.CanTakeFrame ?? true;
 
     public bool CanTakeScan => _readback?.CanTakeScan ?? true;
@@ -190,7 +196,7 @@ public sealed class DuplicationFrameSource : IFrameSource
                     if (left < 0 || top < 0 || left + region.Width > width || top + region.Height > height)
                     {
                         ReleaseHeldFrame();
-                        return CopyIssue.Unavailable(
+                        return CopyIssue.Outside(
                             $"the game window reaches past its screen ({width}x{height} at {_monitorBounds.X},{_monitorBounds.Y}; game picture from {_heldOffsetX + _monitorBounds.X},{_heldOffsetY + _monitorBounds.Y}): it must be completely on one monitor");
                     }
 
@@ -201,7 +207,6 @@ public sealed class DuplicationFrameSource : IFrameSource
                 tickets = readback.Issue(texture, firstIsScan ? inTexture.GetRange(1, inTexture.Count - 1) : inTexture, firstIsScan && inTexture.Count > 0 ? inTexture[0] : null);
             }
 
-            ReleaseHeldFrame();
             return new CopyIssue(GrabStatus.Ok, null, tickets.Patches, tickets.Scan, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
         catch (Exception ex) when (ex is SharpGenException or COMException)

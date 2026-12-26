@@ -14,7 +14,7 @@ public static class TomlGuard
     {
         var count = OpenBrackets(text);
         return count > MaxOpenBrackets
-            ? $"TOML structure: {count} or more [ or {{ outside table headers (at most {MaxOpenBrackets} are allowed; IRIS files use no arrays or inline tables)."
+            ? $"TOML structure: {count} or more [ or {{ outside table headers (at most {MaxOpenBrackets} are allowed; IRIS's own files stay below that)."
             : null;
     }
 

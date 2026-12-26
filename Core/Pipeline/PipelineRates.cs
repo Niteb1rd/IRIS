@@ -72,6 +72,7 @@ public sealed record PipelineRates
             UnconfirmedCheckFails = Scaled(baseSettings.UnconfirmedCheckFails, scan),
             ConfirmedCheckFails = Scaled(baseSettings.ConfirmedCheckFails, scan),
             ConfirmedNoTrackChecks = Scaled(baseSettings.ConfirmedNoTrackChecks, scan),
+            AssayWindowMisses = Scaled(baseSettings.AssayWindowMisses, scan),
             DuplicateWindowTicks = Scaled(baseSettings.DuplicateWindowTicks, reads),
             ConfirmWindowReads = Math.Min(baseSettings.MaxPlateReadHistory,
                 Math.Max(Scaled(baseSettings.ConfirmWindowReads, reads), (int)Math.Ceiling(ConfirmSpanMs * PlateHz / 1000.0 - 1e-9) + 1)),

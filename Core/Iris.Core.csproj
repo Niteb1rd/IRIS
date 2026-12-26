@@ -22,6 +22,18 @@
     <EmbeddedResource Include="Detection\finder-MS1-calib.json" LogicalName="Iris.Core.Detection.finder-MS1-calib.json" />
     <EmbeddedResource Include="Detection\reader-MN1.bin" LogicalName="Iris.Core.Detection.reader-MN1.bin" />
     <EmbeddedResource Include="Detection\reader-MN1-calib.json" LogicalName="Iris.Core.Detection.reader-MN1-calib.json" />
+    <EmbeddedResource Include="Detection\finder-SF1.bin" LogicalName="Iris.Core.Detection.finder-SF1.bin" />
+    <EmbeddedResource Include="Detection\finder-SF1-calib.json" LogicalName="Iris.Core.Detection.finder-SF1-calib.json" />
+    <EmbeddedResource Include="Detection\finder-SP1.bin" LogicalName="Iris.Core.Detection.finder-SP1.bin" />
+    <EmbeddedResource Include="Detection\finder-SP1-calib.json" LogicalName="Iris.Core.Detection.finder-SP1-calib.json" />
+    <EmbeddedResource Include="Detection\finder-SL1.bin" LogicalName="Iris.Core.Detection.finder-SL1.bin" />
+    <EmbeddedResource Include="Detection\finder-SL1-calib.json" LogicalName="Iris.Core.Detection.finder-SL1-calib.json" />
+    <EmbeddedResource Include="Detection\reader-ST1.bin" LogicalName="Iris.Core.Detection.reader-ST1.bin" />
+    <EmbeddedResource Include="Detection\reader-ST1-calib.json" LogicalName="Iris.Core.Detection.reader-ST1-calib.json" />
+    <EmbeddedResource Include="Detection\reader-SN1.bin" LogicalName="Iris.Core.Detection.reader-SN1.bin" />
+    <EmbeddedResource Include="Detection\reader-SN1-calib.json" LogicalName="Iris.Core.Detection.reader-SN1-calib.json" />
+    <EmbeddedResource Include="Detection\reader-SN2.bin" LogicalName="Iris.Core.Detection.reader-SN2.bin" />
+    <EmbeddedResource Include="Detection\reader-SN2-calib.json" LogicalName="Iris.Core.Detection.reader-SN2-calib.json" />
     <EmbeddedResource Include="..\App\Assets\settings.txt" LogicalName="Iris.Core.Config.settings.txt" />
     <EmbeddedResource Include="..\App\Assets\mining.txt" LogicalName="Iris.Core.Mining.mining.txt" />
   </ItemGroup>
